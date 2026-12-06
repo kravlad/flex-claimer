@@ -93,6 +93,21 @@ class OptionalFieldsTests(unittest.TestCase):
                     visible.append('details')
                 self.fields_are(visible, [] if key == 'accountPause' else ['date'])
 
+    def test_flyout_submenus_stay_within_the_viewport_height(self):
+        groups = self.page.locator('#typeMenuList > li > .menu-group')
+        self.page.locator('#typeButton').click()
+        for index in range(groups.count()):
+            group = groups.nth(index)
+            with self.subTest(group=group.inner_text()):
+                group.focus()
+                group.press('ArrowRight')
+                submenu = group.locator('xpath=following-sibling::ul')
+                self.assertNotIn('submenu-inline', submenu.get_attribute('class'))
+                box = submenu.bounding_box()
+                self.assertGreaterEqual(box['y'], 0)
+                self.assertLessEqual(box['y'] + box['height'], self.page.evaluate('innerHeight'))
+                self.page.keyboard.press('ArrowLeft')
+
     def test_apply_reload_and_reset_update_fields(self):
         self.apply_template('Station {{station}}', '{{#if details}}More information provided.{{/if}}')
         self.fields_are(['station', 'details'])

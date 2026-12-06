@@ -74,13 +74,22 @@
       if (focusButton) button.focus();
     }
 
-    // Flies out to the right when there is room for it, otherwise expands inline under the group.
+    // Flies out to the right when there is room for it, otherwise expands inline under the group. A fly-out that
+    // would cross the bottom edge of the viewport moves up by the overflow, but not past the top edge: scrolling the
+    // page to reveal its last items would move other groups under a resting mouse pointer and switch submenus.
     function openSubmenu(groupButton, focusFirst) {
       for (const other of groupButtons) if (other !== groupButton) closeSubmenu(other);
       const submenu = submenuOf(groupButton);
       submenu.classList.remove('submenu-inline');
+      submenu.style.top = '';
       submenu.hidden = false;
-      if (submenu.getBoundingClientRect().right > document.documentElement.clientWidth - 8) submenu.classList.add('submenu-inline');
+      const viewport = document.documentElement;
+      if (submenu.getBoundingClientRect().right > viewport.clientWidth - 8) submenu.classList.add('submenu-inline');
+      else {
+        const {top, bottom} = submenu.getBoundingClientRect();
+        const shift = Math.min(bottom - (viewport.clientHeight - 8), top - 8);
+        if (shift > 0) submenu.style.top = `${submenu.offsetTop - shift}px`;
+      }
       groupButton.setAttribute('aria-expanded', 'true');
       if (focusFirst) entriesOf(submenu)[0].focus();
     }
