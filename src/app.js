@@ -18,7 +18,8 @@
   const staticText = [...document.querySelectorAll('[data-i18n]')].map(el=>({el,source:el.textContent}));
   const translatedAttributes = [
     ...[...document.querySelectorAll('[data-i18n-placeholder]')].map(el=>({el,attribute:'placeholder',source:el.getAttribute('placeholder')})),
-    ...[...document.querySelectorAll('[data-i18n-aria]')].map(el=>({el,attribute:'aria-label',source:el.getAttribute('aria-label')}))
+    ...[...document.querySelectorAll('[data-i18n-aria]')].map(el=>({el,attribute:'aria-label',source:el.getAttribute('aria-label')})),
+    ...[...document.querySelectorAll('[data-i18n-title]')].map(el=>({el,attribute:'title',source:el.getAttribute('title')}))
   ];
   const dynamicText = new Map();
   const t = text => language === 'ru' ? (russian[text] ?? text) : text;
@@ -265,6 +266,24 @@
   $('copy').addEventListener('click',()=>copyEmail());
   $('copyOneLine').addEventListener('click',()=>copyEmail('line'));
   $('copyJson').addEventListener('click',()=>copyEmail('object'));
+  // Share button: shown only where the browser can open the OS share menu; checked once at page load.
+  if(typeof navigator.share==='function')$('share').hidden=false;
+  // Keeps only the icon matching the platform's own share control (Apple's or the generic one).
+  $('share').querySelector(`[data-icon=${/^Mac|^(iPhone|iPad|iPod)$/.test(navigator.platform)?'dots':'apple'}]`).remove();
+  // Opens the OS share menu with the email body only (no recipients or subject), after the same validation as Copy text.
+  // A cancelled menu (AbortError) is not an error. While a call is pending, further taps are ignored without any visual change.
+  let sharing=false;
+  async function shareEmail(){
+    if(sharing||!validate())return;
+    setUiText('actionStatus','');
+    sharing=true;
+    try{
+      await navigator.share({text:$('body').value});
+      setUiText('actionStatus','Email body shared.');
+    }catch(error){if(error.name!=='AbortError')setUiText('actionStatus','Sharing is unavailable. Use Copy text.');}
+    finally{sharing=false;}
+  }
+  $('share').addEventListener('click',shareEmail);
   $('blockForm').addEventListener('submit',event=>{event.preventDefault();$('createEmail').click();});
   applyLanguage();updateRecipientHint();loadEditor();render();
 })();

@@ -82,6 +82,26 @@ class OptionalFieldsTests(unittest.TestCase):
         toggle.click()
         self.page.locator(f'#{action}').click()
 
+    def load_with_share(self, share='resolve', platform='Linux x86_64'):
+        """Reload the page with a stub navigator.share (None removes it) and the given navigator.platform."""
+        self.page.add_init_script(f'''(() => {{
+          const mode = {json.dumps(share)}, platform = {json.dumps(platform)};
+          window.testShares = [];
+          Object.defineProperty(Navigator.prototype, 'platform', {{get: () => platform, configurable: true}});
+          delete Navigator.prototype.share;
+          delete navigator.share;
+          if (mode === null) return;
+          navigator.share = data => {{
+            window.testShares.push(JSON.parse(JSON.stringify(data)));
+            if (mode === 'abort') return Promise.reject(new DOMException('Cancelled', 'AbortError'));
+            if (mode === 'error') return Promise.reject(new DOMException('Denied', 'NotAllowedError'));
+            return mode === 'pending' ? new Promise(() => {{}}) : Promise.resolve();
+          }};
+        }})();''')
+        self.page.goto(URL)
+        self.choose('custom')
+        self.page.locator('#date').fill('2026-10-01')
+
     def test_default_templates_show_only_referenced_optional_fields(self):
         for key in self.page.evaluate('Object.keys(FLEX_CLAIMER_DATA.templates)'):
             with self.subTest(template=key):
@@ -695,6 +715,130 @@ class OptionalFieldsTests(unittest.TestCase):
         self.assertEqual(copied['body'], self.page.locator('#body').input_value())
         self.assertEqual(copied['to'], [self.page.locator('#emailSupport').input_value()])
         self.assertNotIn('copied', self.page.locator('#actionStatus').inner_text())
+
+    def test_share_button_is_shown_only_when_the_browser_can_share(self):
+        for share, shown in [('resolve', True), (None, False)]:
+            with self.subTest(share=share):
+                self.load_with_share(share)
+                self.assertEqual(self.page.locator('#share').is_visible(), shown)
+
+    def test_share_passes_only_the_current_email_body(self):
+        self.load_with_share()
+        for recipient in ['sendSupport', 'sendJeff', 'sendCustom']:
+            self.page.locator(f'#{recipient}').uncheck()
+        body = 'Hello support,\n\nMy block was cancelled.\n  Second paragraph'
+        self.page.locator('#body').fill(body)
+        self.page.locator('#share').click()
+        self.assertEqual(self.page.evaluate('window.testShares'), [{'text': body}])
+        self.assertEqual(self.page.locator('#actionStatus').inner_text(), 'Email body shared.')
+
+    def test_share_button_shows_the_icon_of_the_platform(self):
+        platforms = [('MacIntel', 'apple'), ('iPhone', 'apple'), ('iPad', 'apple'), ('iPod', 'apple'),
+                     ('Linux x86_64', 'dots'), ('Win32', 'dots')]
+        for platform, icon in platforms:
+            with self.subTest(platform=platform):
+                self.load_with_share(platform=platform)
+                icons = self.page.locator('#share svg[data-icon]')
+                self.assertEqual(icons.count(), 1)
+                self.assertEqual(icons.get_attribute('data-icon'), icon)
+                self.assertTrue(icons.is_visible())
+
+    def test_share_button_name_and_tooltip_follow_the_language(self):
+        self.load_with_share()
+        for language, name in [('en', 'Share'), ('ru', 'Поделиться'), ('en', 'Share')]:
+            with self.subTest(language=language):
+                self.page.locator('#language').select_option(language)
+                self.assertEqual(self.page.get_by_role('button', name=name, exact=True).count(), 1)
+                self.assertEqual(self.page.locator('#share').get_attribute('aria-label'), name)
+                self.assertEqual(self.page.locator('#share').get_attribute('title'), name)
+
+    def test_share_refuses_what_copy_text_refuses_and_shares_nothing(self):
+        def missing_date():
+            self.page.locator('#date').fill('')
+
+        def details_changed_after_edit():
+            self.page.locator('#body').fill('Edited by hand')
+            self.page.locator('#date').fill('2026-10-02')
+            self.assertTrue(self.page.locator('#pendingNotice').is_visible())
+
+        def empty_body():
+            self.page.locator('#body').fill('')
+
+        def remaining_variable():
+            self.page.locator('#body').fill('Hello {{station}}')
+
+        cases = [
+            (missing_date, 'Check the highlighted fields, then select “Create email”.'),
+            (details_changed_after_edit, 'The details have changed. Select “Update from template”, then review the email.'),
+            (empty_body, 'Enter an email subject and body.'),
+            (remaining_variable, 'The email still contains template variables. Replace them with actual values.'),
+        ]
+        for prepare, message in cases:
+            with self.subTest(case=prepare.__name__):
+                self.load_with_share()
+                prepare()
+                self.page.locator('#share').click()
+                self.assertEqual(self.page.locator('#error').inner_text(), message)
+                self.assertEqual(self.page.evaluate('window.testShares'), [])
+                self.assertEqual(self.page.locator('#actionStatus').inner_text(), '')
+        self.load_with_share()
+        self.page.locator('#date').fill('')
+        self.page.locator('#share').click()
+        self.assertFalse(self.page.locator('#date').evaluate('el => el.checkValidity()'))
+
+    def share_and_settle(self):
+        self.page.locator('#share').click()
+        self.page.wait_for_function('window.testShares.length === 1')
+
+    def test_cancelling_the_share_menu_shows_no_message_and_clears_the_previous_one(self):
+        self.load_with_share('abort')
+        self.page.evaluate('''Object.defineProperty(navigator, 'clipboard', {
+          configurable: true, value: {writeText: async text => {window.testCopied = text;}}
+        });''')
+        self.page.locator('#body').fill('Edited by hand')
+        self.copy_action('copy')
+        self.assertEqual(self.page.locator('#actionStatus').inner_text(), 'Email body copied.')
+        self.share_and_settle()
+        self.assertEqual(self.page.locator('#actionStatus').inner_text(), '')
+
+    def test_share_status_messages_are_translated_and_failures_point_to_copy_text(self):
+        messages = [('resolve', 'Email body shared.', 'Текст письма передан.'),
+                    ('error', 'Sharing is unavailable. Use Copy text.', 'Поделиться не удалось. Воспользуйся копированием.')]
+        for share, english, russian in messages:
+            with self.subTest(share=share):
+                self.load_with_share(share)
+                self.share_and_settle()
+                self.assertEqual(self.page.locator('#actionStatus').inner_text(), english)
+                self.page.locator('#language').select_option('ru')
+                self.assertEqual(self.page.locator('#actionStatus').inner_text(), russian)
+                self.page.locator('#language').select_option('en')
+
+    def test_taps_while_the_share_menu_is_pending_do_nothing(self):
+        self.load_with_share('pending')
+        button = self.page.locator('#share')
+        button.click()
+        button.click()
+        self.assertEqual(self.page.evaluate('window.testShares.length'), 1)
+        self.assertTrue(button.is_enabled())
+        self.assertEqual(self.page.locator('#actionStatus').inner_text(), '')
+        self.assertEqual(self.page.locator('#error').inner_text(), '')
+
+    def test_russian_narrow_layout_with_the_share_button_has_no_horizontal_scroll(self):
+        self.load_with_share()
+        self.page.locator('#language').select_option('ru')
+        for width in [375, 320]:
+            with self.subTest(width=width):
+                self.page.set_viewport_size({'width': width, 'height': 812})
+                box = self.page.locator('#share').bounding_box()
+                self.assertGreaterEqual(box['x'], 0)
+                self.assertLessEqual(box['x'] + box['width'], width)
+                self.assertTrue(self.page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
+
+    def test_share_button_is_a_square_44px_touch_target(self):
+        self.load_with_share()
+        box = self.page.locator('#share').bounding_box()
+        self.assertEqual((box['width'], box['height']), (44, 44))
+        self.assertEqual(self.page.locator('#share svg').bounding_box()['width'], 20)
 
     def test_copy_menu_supports_keyboard_and_dismissal(self):
         toggle = self.page.locator('#copyMenu > summary')
