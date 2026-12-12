@@ -176,3 +176,11 @@ Resolved with the user during implementation:
 - Reviewed commit: `ef91ab3`
 - Fix decision: Fix all confirmed findings
 - Fix commits: `33507e9`
+
+## Branch review
+- Branch: `feat/share-link`
+- Primary branch: `main`
+- Fixed point: `3a53689`
+- Reviewed commit: `4ff8368`
+- Fix decision: Fix all confirmed findings
+- Fix commits: `0b90ae6`
