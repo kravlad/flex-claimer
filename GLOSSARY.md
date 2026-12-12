@@ -33,3 +33,13 @@ plain text; the page's copy menu calls them a JSON link and a text link.
 What an agent link shows instead of the form: the email the share link carries, signed
 with the reader's saved name, whether it is ready to send, and what keeps it from being
 ready.
+
+**Short link**:
+A short address from a link shortener that redirects to a share link or an agent link.
+Making one hands everything that link carries to the shortener; a shortener may keep it
+for a limited time or for good.
+_Avoid_: shortened URL, tiny link
+
+**Link shortener**:
+An outside service that makes a short link.
+_Avoid_: shortener API, URL service
