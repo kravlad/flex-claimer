@@ -8,7 +8,19 @@ node --test
 
 This runs the template rendering, field visibility, required field detection,
 and default value syntax/validation tests using the
-vendored Handlebars library, without installing npm dependencies.
+vendored Handlebars library, the email generation tests (`template-email.test.mjs`:
+date and time wording, the block, hidden fields, custom fields and the appended
+station, details and sign-off), the leftover template variable tests
+(`template-variables.test.mjs`), the UI text tests of the build's translation check
+(`ui-strings.test.mjs`: the texts found by parsing the page's HTML and scripts, so comments, strings and character references are handled correctly), and the share link module tests
+(`share-link.test.mjs`: fingerprints, name placeholders (whole words only),
+compressed and uncompressed encoding, versions, damaged and partially valid links
+(a name field is dropped silently), how an opened template is applied, the
+notice texts, and the machine view of a link: what it reads from a link and the
+templates (template choice, field defaults, missing fields, the mismatch warning and
+the removed type note), `complete` and `problems`, and its
+JSON and text formatting), without
+installing npm dependencies.
 
 Browser checks use Python 3 and Playwright. Install Playwright in a virtual
 environment (`python -m pip install playwright`) and provide Chromium: the runner
@@ -29,5 +41,17 @@ comments, required field validation, custom text fields, defaults and manual
 input priority (including cleared fields), the copy menu, plain text, single-line
 JSON strings, JSON email objects with validated recipients (including clipboard
 fallbacks), sharing the email body, hidden values, manual
-drafts, time field layout, and the Russian mobile form. Template syntax is documented in
+drafts, time field layout, and the Russian mobile form. It also checks share
+links: copying the link (including the manual fallback), the draft kept in the
+address bar without new history entries and restored on reload, opening a link
+in a fresh or a saved browser without changing its storage, the sender's name in
+field values, built-in template markers, damaged links (an unreadable link stays in
+the address until the first edit), links pasted into an open tab, unknown issue
+types, and links without compression support. The machine view
+(`?view=json` and `?view=text`) is checked for the stored email with and without a
+saved name and problems, empty required fields (a required name without a saved name
+is not empty), missing recipients, damaged or missing links, a changed template, a removed issue type, an
+unknown view, no form and no saving while a link is read, and Copy JSON link
+(including the Russian manual fallback); copied links keep only their own view from
+the page's query. Template syntax is documented in
 [template-fields.md](../docs/template-fields.md). It generates no email and sends nothing.

@@ -79,3 +79,12 @@ test('interpolation detection recognizes defaults and req: while ignoring commen
   assert.equal(templating.interpolates('{{!-- {{name "John"}} --}}', 'name'), false);
   assert.equal(templating.interpolates('{{#if name}}Known name{{/if}}', 'name'), false);
 });
+
+test('validDefault judges a field value by the field formats', () => {
+  assert.equal(typeof templating.validDefault, 'function');
+  for (const [key, value, valid] of [
+    ['date', '', true], ['date', '2024-02-29', true], ['date', '2026-02-30', false], ['date', '0000-01-01', false],
+    ['start', '00:00', true], ['end', '23:59', true], ['start', '24:00', false], ['end', '9:00', false],
+    ['station', 'anything', true], ['weekday', '', true], ['block', '', false],
+  ]) assert.equal(templating.validDefault(key, value), valid, `${key} ${JSON.stringify(value)}`);
+});

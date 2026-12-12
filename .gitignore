@@ -1,2 +1,4 @@
 # Build output: `mise run build` writes dist/index.html, and the Pages workflow builds it in CI.
 dist/
+# Vendored packages (vendor/node_modules, see scripts/ui-strings.mjs) keep their code in their own dist/ folders.
+!vendor/**/dist/

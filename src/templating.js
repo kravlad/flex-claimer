@@ -19,6 +19,8 @@
     }
   }
 
+  // Whether a value is valid for a field: '' or YYYY-MM-DD for date, '' or HH:mm for start and end, never
+  // a value for block (it is derived), any text otherwise. Checks quoted defaults and share link fields.
   function validDefault(key, value) {
     if (key === 'block') return false;
     if (value === '') return true;
@@ -121,5 +123,47 @@
     return {visible: keys.filter(key => used.has(key)), required: keys.filter(key => required.has(key)), defaults};
   }
 
-  root.FlexTemplating = {variables, check, render, fields, interpolates};
+  // A date input value (YYYY-MM-DD) in US English, e.g. "October 1, 2026"; '' stays ''.
+  function formatDate(value) {
+    if (!value) return '';
+    const [y, m, d] = value.split('-').map(Number);
+    return new Intl.DateTimeFormat('en-US', {year: 'numeric', month: 'long', day: 'numeric'}).format(new Date(y, m - 1, d, 12));
+  }
+
+  // A time input value (HH:mm) on a 12-hour clock, e.g. "9:05 PM"; '' stays ''.
+  function formatTime(value) {
+    if (!value) return '';
+    const [h, m] = value.split(':').map(Number);
+    return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+  }
+
+  // The email a template generates from raw field values by key (as the inputs hold them: date YYYY-MM-DD, times
+  // HH:mm), as the form shows it: only the fields the template uses count, text fields are trimmed, date and times are
+  // written in US English and joined into block, and the body gets the station, the details and the sign-off from
+  // emailText (see config.json) when the template uses those values but its body does not place them.
+  function email(template, values, emailText) {
+    const used = new Set(fields(template.subject, template.body).visible);
+    const value = key => used.has(key) ? values[key] ?? '' : '';
+    const startValue = value('start'), endValue = value('end');
+    const date = formatDate(value('date')), start = formatTime(startValue), end = formatTime(endValue);
+    const overnight = endValue && startValue && endValue < startValue;
+    const time = start ? `${start}${end ? `–${end}${overnight ? ` (${emailText.overnight})` : ''}` : ''}` : end ? `(${emailText.endingAt} ${end})` : '';
+    const block = [date, time].filter(Boolean).join(start ? ', ' : ' ');
+    const data = {date, start, end, block, station: value('station').trim(), name: value('name').trim(), details: value('details').trim()};
+    for (const key of used) if (!variables.includes(key)) data[key] = value(key).trim();
+    const subject = render(template.subject, data, {omitEmptyStartComma: true});
+    let body = render(template.body, data, {omitEmptyStartComma: true}).trim();
+    if (data.station && !interpolates(template.body, 'station')) body += `\n\n${emailText.stationLabel} ${data.station}`;
+    if (data.details && !interpolates(template.body, 'details')) body += `\n\n${emailText.detailsLabel}\n${data.details}`;
+    if (!interpolates(template.body, 'name')) body += `\n\n${emailText.signoff}${data.name ? '\n' + data.name : ''}`;
+    return {subject, body};
+  }
+
+  // The template variables left in generated text ("{{…}}" with no braces inside), once each in order of
+  // appearance: the form refuses to send an email that has any, and the machine view lists them.
+  function leftVariables(text) {
+    return [...new Set(text.match(/\{\{[^{}]+\}\}/g))];
+  }
+
+  root.FlexTemplating = {variables, check, render, fields, interpolates, validDefault, email, leftVariables};
 })(window);

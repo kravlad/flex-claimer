@@ -5,10 +5,11 @@ import shutil
 import unittest
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 URL = 'http://flex-claimer.test/'
+STORAGE_KEY = 'flex-claimer.preferences.v1'
 FIELDS = ['date', 'start', 'end', 'station', 'name', 'details']
 
 
@@ -34,7 +35,7 @@ class OptionalFieldsTests(unittest.TestCase):
         self.errors = []
         self.page.on('pageerror', lambda error: self.errors.append(str(error)))
         self.page.on('dialog', lambda dialog: dialog.accept())
-        self.page.route(URL, lambda route: route.fulfill(body=self.html, content_type='text/html'))
+        self.serve(self.page)
         self.page.add_init_script('''HTMLAnchorElement.prototype.click = function() {
           if (this.href.startsWith('mailto:')) window.testMailto = this.href;
         };''')
@@ -45,6 +46,10 @@ class OptionalFieldsTests(unittest.TestCase):
     def tearDown(self):
         self.context.close()
         self.assertEqual(self.errors, [])
+
+    def serve(self, page):
+        """Serves the built page at URL, also with a query, so share links of any form open."""
+        page.route(URL + '**', lambda route: route.fulfill(body=self.html, content_type='text/html'))
 
     def choose(self, key):
         self.page.locator('#typeButton').click()
@@ -885,7 +890,7 @@ class OptionalFieldsTests(unittest.TestCase):
         self.assertTrue(toggle.evaluate('el => el === document.activeElement'))
         toggle.press('Space')
         self.assertTrue(self.page.locator('#copyJson').is_visible())
-        for _ in range(4):
+        for _ in range(6):
             self.page.keyboard.press('Tab')
         self.assertTrue(self.page.locator('.help > summary').evaluate('el => el === document.activeElement'))
         self.page.keyboard.press('Escape')
@@ -894,6 +899,494 @@ class OptionalFieldsTests(unittest.TestCase):
         toggle.press('Enter')
         self.page.locator('#emailHeading').click()
         self.assertFalse(self.page.locator('#copyJson').is_visible())
+
+    def decode_link(self, link, page=None):
+        """Decodes a share link in the page with the page's own module; returns {state, problems}."""
+        return (page or self.page).evaluate('link => FlexShareLink.decode(new URL(link).hash)', link)
+
+    def test_copy_share_link_copies_the_current_address_without_checking_the_draft(self):
+        self.page.evaluate('''Object.defineProperty(navigator, 'clipboard', {
+          configurable: true, value: {writeText: async text => {window.testCopied = text;}}
+        });''')
+        self.page.locator('#body').fill('Manual draft')
+        self.page.locator('#date').fill('')
+        self.assertTrue(self.page.locator('#pendingNotice').is_visible())
+        self.assertEqual(self.page.locator('#copyShareLink').count(), 1)
+        self.copy_action('copyShareLink')
+        self.page.wait_for_function('window.testCopied !== undefined')
+        copied = self.page.evaluate('window.testCopied')
+        self.assertEqual(copied, self.page.evaluate('location.href'))
+        self.assertRegex(copied, '^' + re.escape(URL) + r'#v1u?\.')
+        state = self.decode_link(copied)['state']
+        self.assertEqual(state['edits']['body'], 'Manual draft')
+        self.assertEqual(state['fields']['date'], '')
+        self.assertEqual(self.page.locator('#actionStatus').inner_text(),
+                         'Share link copied. It contains the data you entered, so share it only with people you trust.')
+        self.assertEqual(self.page.locator('#error').inner_text(), '')
+        self.assertTrue(self.page.locator('#pendingNotice').is_visible())
+
+    def test_copied_links_keep_only_their_own_view_from_the_page_query(self):
+        page = self.new_page()
+        self.open_link(page, URL + '?view=xml&ref=mail')
+        page.evaluate('''Object.defineProperty(navigator, 'clipboard', {
+          configurable: true, value: {writeText: async text => {window.testCopied = text;}}
+        });''')
+        copied = []
+        for action in ['copyShareLink', 'copyAgentLink']:
+            page.evaluate('window.testCopied = undefined')
+            page.locator('#copyMenu > summary').click()
+            page.locator(f'#{action}').click()
+            page.wait_for_function('window.testCopied !== undefined')
+            copied.append(page.evaluate('window.testCopied'))
+        fragment = page.evaluate('location.hash')
+        self.assertEqual(copied, [URL + fragment, URL + '?view=json' + fragment])
+
+    def test_copy_share_link_offers_the_link_in_russian_when_both_clipboard_methods_fail(self):
+        self.page.evaluate('''Object.defineProperty(navigator, 'clipboard', {configurable: true, value: undefined});
+        document.execCommand = () => false;
+        window.prompt = (message, text) => {window.testPromptMessage = message; window.testPromptText = text; return null;};''')
+        self.page.locator('#language').select_option('ru')
+        self.page.locator('#copyMenu > summary').click()
+        self.assertEqual(self.page.locator('#copyShareLink').inner_text(), 'Копировать ссылку')
+        self.page.locator('#copyShareLink').click()
+        self.page.wait_for_function('window.testPromptText !== undefined')
+        self.assertEqual(self.page.evaluate('window.testPromptText'), self.page.evaluate('location.href'))
+        self.assertEqual(self.page.evaluate('window.testPromptMessage'), 'Скопируй ссылку с помощью Ctrl/Cmd+C:')
+        self.assertEqual(self.page.locator('#actionStatus').inner_text(),
+                         'Автоматическое копирование недоступно. Скопируй ссылку из диалога.')
+
+    def address_link(self, page, done):
+        """Decodes the address bar's share link until done(decoded) holds or about a second passes, as the page
+        encodes asynchronously; returns the last decoded link."""
+        for _ in range(50):
+            decoded = self.decode_link(page.evaluate('location.href'), page)
+            if done(decoded):
+                break
+            page.wait_for_timeout(20)
+        return decoded
+
+    def assert_address_state(self, expected, page=None):
+        """Asserts the address bar's share link decodes to expected, once the page's pending encode has finished."""
+        page = page or self.page
+        decoded = self.address_link(page, lambda decoded: decoded['state'] == expected)
+        self.assertEqual(decoded, {'state': expected, 'problems': []})
+        self.assertRegex(page.evaluate('location.hash'), r'^#v1u?\.')
+
+    def make_sender_draft(self, body='Manual draft'):
+        """Builds a draft with a custom template, touched fields (one cleared, one hidden), a manual edit and
+        recipients; returns the state its share link must hold, with no sender name set."""
+        self.apply_template('Day {{weekday}}', '{{station}} {{date}}')
+        self.custom_field('weekday').fill('Monday')
+        self.page.locator('#station').fill('DAX5')
+        self.page.locator('#date').fill('')
+        self.apply_template('Station {{station}}', 'Hello {{name}}. {{date}}')
+        self.page.locator('#body').fill(body)
+        self.page.locator('#sendJeff').check()
+        self.page.locator('#sendCustom').check()
+        self.page.locator('#emailCustom').fill('friend@example.com')
+        support = self.page.locator('#emailSupport').input_value()
+        jeff = self.page.locator('#emailJeff').input_value()
+        return {
+            'template': {'key': 'custom', 'subject': 'Station {{station}}', 'body': 'Hello {{name}}. {{date}}'},
+            'fields': {'date': '', 'weekday': 'Monday', 'station': 'DAX5'},
+            'edits': {'subject': 'Station DAX5', 'body': body},
+            'recipients': {'support': True, 'jeff': True, 'custom': True, 'address': 'friend@example.com'},
+            'email': {'to': [support, jeff, 'friend@example.com'], 'subject': 'Station DAX5', 'body': body},
+        }
+
+    def assert_sender_draft(self, page=None, body='Manual draft'):
+        """Asserts the page shows the draft of make_sender_draft with the given body."""
+        page = page or self.page
+        expect(page.locator('#body')).to_have_value(body)
+        self.assertEqual(page.locator('#type').input_value(), 'custom')
+        self.assertEqual(page.locator('#templateSubject').input_value(), 'Station {{station}}')
+        self.assertEqual(page.locator('#templateBody').input_value(), 'Hello {{name}}. {{date}}')
+        self.assertEqual(page.locator('#subject').input_value(), 'Station DAX5')
+        self.assertEqual(page.locator('#draftBadge').inner_text(), 'Edited by you')
+        self.assertEqual(page.locator('#station').input_value(), 'DAX5')
+        self.assertEqual(page.locator('#date').input_value(), '')
+        weekday = page.locator('#customFields input[data-field-key="weekday"]')
+        self.assertEqual(weekday.input_value(), 'Monday')
+        self.assertFalse(weekday.is_visible())
+        for checkbox in ['sendSupport', 'sendJeff', 'sendCustom']:
+            self.assertTrue(page.locator(f'#{checkbox}').is_checked())
+        self.assertEqual(page.locator('#emailCustom').input_value(), 'friend@example.com')
+
+    def test_address_bar_holds_the_current_draft_without_history_entries_and_a_reload_restores_it(self):
+        length = self.page.evaluate('history.length')
+        expected = self.make_sender_draft()
+        self.assert_address_state(expected)
+        self.assertEqual(self.page.evaluate('history.length'), length)
+        self.page.evaluate('localStorage.clear()')
+        self.page.reload()
+        self.assert_sender_draft()
+        self.assert_address_state(expected)
+        self.assertEqual(self.page.evaluate('history.length'), length)
+
+    def new_page(self, preferences=None):
+        """Opens the page in a fresh browser context, optionally with saved preferences; errors fail the test."""
+        context = self.browser.new_context(viewport={'width': 1200, 'height': 900})
+        self.addCleanup(context.close)
+        page = context.new_page()
+        page.on('pageerror', lambda error: self.errors.append(str(error)))
+        page.on('dialog', lambda dialog: dialog.accept())
+        self.serve(page)
+        if preferences is not None:
+            page.goto(URL)
+            page.evaluate('([key, value]) => localStorage.setItem(key, value)', [STORAGE_KEY, json.dumps(preferences)])
+        return page
+
+    def open_link(self, page, link):
+        """Loads a link as a new document; a link that differs only in its fragment would not reload the page."""
+        page.goto('about:blank')
+        page.goto(link)
+
+    def storage(self, page):
+        """Returns every localStorage entry of the page as a dict."""
+        return page.evaluate('Object.fromEntries(Object.entries(localStorage))')
+
+    def test_a_share_link_opens_the_senders_draft_in_another_browser_without_changing_its_storage(self):
+        self.page.locator('#language').select_option('ru')
+        expected = self.make_sender_draft(body='Thanks, Sender Person')
+        self.page.locator('#name').fill('Sender Person')
+        self.page.locator('#name').blur()
+        expected['edits']['body'] = expected['email']['body'] = 'Thanks, {{name}}'
+        self.assert_address_state(expected)
+        link = self.page.evaluate('location.href')
+        self.assertNotIn('Sender Person', json.dumps(self.decode_link(link)['state'], ensure_ascii=False))
+
+        fresh = self.new_page()
+        fresh.goto(link)
+        self.assert_sender_draft(fresh, body='Thanks, {{name}}')
+        self.assertEqual(fresh.locator('#name').input_value(), '')
+        self.assertEqual(fresh.locator('html').get_attribute('lang'), 'en')
+
+        saved = self.new_page({'templates': {'custom': {'subject': 'Saved subject', 'body': 'Saved body'}},
+                               'name': 'Receiver Person', 'language': 'en', 'addresses': {'custom': 'mine@example.com'}})
+        before = self.storage(saved)
+        self.open_link(saved, link)
+        self.assert_sender_draft(saved, body='Thanks, Receiver Person')
+        self.assertEqual(saved.locator('#name').input_value(), 'Receiver Person')
+        self.assertEqual(self.storage(saved), before)
+        saved.locator('#language').select_option('ru')
+        self.assertEqual(json.loads(self.storage(saved)[STORAGE_KEY])['addresses'], {'custom': 'mine@example.com'})
+        self.open_link(saved, URL)
+        self.assertEqual(saved.locator('#emailCustom').input_value(), 'mine@example.com')
+        saved.locator('#typeButton').click()
+        saved.locator('[data-key="custom"]').focus()
+        saved.locator('[data-key="custom"]').press('Enter')
+        self.assertEqual(saved.locator('#templateSubject').input_value(), 'Saved subject')
+
+    def test_the_senders_name_in_field_values_travels_as_a_placeholder_and_opens_as_the_recipients_name(self):
+        self.apply_template('Note {{weekday}}', '{{details}} {{name}}')
+        self.page.locator('#name').fill('Sender Person')
+        self.page.locator('#name').blur()
+        self.page.locator('#details').fill('Ask Sender Person')
+        self.custom_field('weekday').fill('Sender Person day')
+        decoded = self.address_link(self.page, lambda decoded: 'weekday' in decoded['state'].get('fields', {}))
+        self.assertNotIn('Sender Person', json.dumps(decoded['state'], ensure_ascii=False))
+        self.assertEqual(decoded['state']['fields'], {'date': '2026-10-01', 'details': 'Ask {{name}}', 'weekday': '{{name}} day'})
+
+        saved = self.new_page({'name': 'Receiver Person'})
+        self.open_link(saved, self.page.evaluate('location.href'))
+        expect(saved.locator('#details')).to_have_value('Ask Receiver Person')
+        self.assertEqual(saved.locator('#customFields input[data-field-key="weekday"]').input_value(), 'Receiver Person day')
+
+    def make_link(self, state):
+        """Encodes a share link state with the page's own module."""
+        return URL + '#' + self.page.evaluate('state => FlexShareLink.encode(state)', state)
+
+    def test_a_built_in_marker_opens_the_built_in_template_over_a_saved_version_and_notes_its_update(self):
+        builtin = self.page.evaluate('FLEX_CLAIMER_DATA.templates.custom')
+        fingerprint = self.page.evaluate('t => FlexShareLink.fingerprint(t.subject, t.body)', builtin)
+        page = self.new_page({'templates': {'custom': {'subject': 'Saved subject', 'body': 'Saved body'}}})
+        self.open_link(page, self.make_link({'template': {'key': 'custom', 'builtin': fingerprint}}))
+        expect(page.locator('#templateSubject')).to_have_value(builtin['subject'])
+        self.assertEqual(page.locator('#type').input_value(), 'custom')
+        self.assertEqual(page.locator('#templateBody').input_value(), builtin['body'])
+        self.assertFalse(page.locator('#linkNotice').is_visible())
+        page.locator('#templateSubject').fill('Applied subject')
+        page.locator('#templateBody').fill('Applied body')
+        page.locator('#saveTemplate').click()
+        self.assertEqual(page.locator('#subject').input_value(), 'Applied subject')
+
+        self.open_link(page, self.make_link({'template': {'key': 'custom', 'builtin': '00000000'}}))
+        expect(page.locator('#linkNotice')).to_have_text(
+            'The template was updated after this link was made. The email may differ from what the sender saw.')
+        self.assertEqual(page.locator('#templateSubject').input_value(), builtin['subject'])
+
+    def test_a_damaged_link_applies_its_valid_parts_and_names_what_was_not_restored(self):
+        builtin = self.page.evaluate('FLEX_CLAIMER_DATA.templates.custom')
+        link = self.make_link({
+            'template': {'key': 'custom', 'subject': 'Broken {{#if station}}', 'body': 'Body'},
+            'fields': {'date': '2026-13-45', 'station': 'DAX5'},
+            'recipients': {'support': False, 'jeff': True, 'custom': False, 'address': ''},
+            'email': 'not an email',
+        })
+        page = self.new_page()
+        self.open_link(page, link)
+        notice = page.locator('#linkNotice')
+        expect(notice).to_have_text('Some parts of this link could not be restored: template, field “date”, generated email')
+        self.assertEqual(page.locator('#type').input_value(), 'custom')
+        self.assertEqual(page.locator('#templateSubject').input_value(), builtin['subject'])
+        self.assertEqual(page.locator('#station').input_value(), 'DAX5')
+        self.assertEqual(page.locator('#date').input_value(), '')
+        self.assertFalse(page.locator('#sendSupport').is_checked())
+        self.assertTrue(page.locator('#sendJeff').is_checked())
+        page.locator('#language').select_option('ru')
+        self.assertEqual(notice.inner_text(), 'Не удалось восстановить часть ссылки: шаблон, поле «date», сгенерированное письмо')
+        page.locator('#language').select_option('en')
+
+        self.open_link(page, link[:len(link) // 2])
+        expect(notice).to_have_text('This link is damaged or incomplete and could not be opened.')
+        self.open_link(page, URL + '#v2.abc')
+        expect(notice).to_have_text('This link was made by an unknown version of the page and could not be opened.')
+
+    def test_a_share_link_pasted_into_an_open_tab_opens_its_draft(self):
+        self.page.locator('#body').fill('Old draft')
+        link = self.make_link({'edits': {'subject': 'Linked subject', 'body': 'Linked body'}})
+        self.page.evaluate('link => { location.hash = new URL(link).hash; }', link)
+        expect(self.page.locator('#body')).to_have_value('Linked body')
+        self.assertEqual(self.page.locator('#subject').input_value(), 'Linked subject')
+        self.assertEqual(self.page.locator('#draftBadge').inner_text(), 'Edited by you')
+
+    def test_a_link_that_cannot_be_read_stays_in_the_address_until_the_first_edit(self):
+        page = self.new_page()
+        for link in [URL + '#v2.abc', URL + '#v1.damaged']:
+            with self.subTest(link=link):
+                self.open_link(page, link)
+                expect(page.locator('#linkNotice')).to_be_visible()
+                page.wait_for_timeout(300)
+                self.assertEqual(page.evaluate('location.href'), link)
+                page.reload()
+                expect(page.locator('#linkNotice')).to_be_visible()
+                page.wait_for_timeout(300)
+                self.assertEqual(page.evaluate('location.href'), link)
+        page.locator('#body').fill('Manual draft')
+        decoded = self.address_link(page, lambda decoded: 'edits' in decoded['state'])
+        self.assertEqual(decoded['state']['edits']['body'], 'Manual draft')
+
+    def test_a_template_of_an_unknown_issue_type_opens_as_custom_and_its_marker_is_not_restored(self):
+        page = self.new_page()
+        self.open_link(page, URL)
+        first = page.locator('#type').input_value()
+        self.open_link(page, self.make_link({'template': {'key': 'removedType', 'subject': 'Old {{station}}', 'body': 'Old body'}}))
+        expect(page.locator('#linkNotice')).to_have_text('The issue type from this link no longer exists. Its template opened as Custom.')
+        self.assertEqual(page.locator('#type').input_value(), 'custom')
+        self.assertEqual(page.locator('#templateSubject').input_value(), 'Old {{station}}')
+        self.assertEqual(page.locator('#templateBody').input_value(), 'Old body')
+        self.assertTrue(page.locator('#station').is_visible())
+
+        self.open_link(page, self.make_link({'template': {'key': 'removedType', 'builtin': '0123abcd'}}))
+        expect(page.locator('#linkNotice')).to_have_text('Some parts of this link could not be restored: template')
+        self.assertEqual(page.locator('#type').input_value(), first)
+
+    def test_without_compression_streams_the_link_is_uncompressed_and_a_compressed_link_cannot_open(self):
+        compressed = self.make_link({'fields': {'station': 'DAX5'}})
+        page = self.new_page()
+        page.add_init_script('delete window.CompressionStream; delete window.DecompressionStream;')
+        page.goto(URL)
+        page.locator('#body').fill('Manual draft')
+        decoded = self.address_link(page, lambda decoded: 'edits' in decoded['state'])
+        self.assertEqual(decoded['state']['edits']['body'], 'Manual draft')
+        self.assertRegex(page.evaluate('location.hash'), r'^#v1u\.')
+        page.reload()
+        expect(page.locator('#body')).to_have_value('Manual draft')
+        self.assertEqual(page.locator('#draftBadge').inner_text(), 'Edited by you')
+        self.open_link(page, compressed)
+        expect(page.locator('#linkNotice')).to_have_text('This browser cannot decompress this link, so it could not be opened.')
+        self.assertNotEqual(page.locator('#station').input_value(), 'DAX5')
+
+    def agent_link(self, link, view='json'):
+        """The share link with the machine view of the given format in its query."""
+        return URL + f'?view={view}' + link[len(URL):]
+
+    def machine_view(self, page, link):
+        """Opens a link as a new document and returns the machine view text; the page shows no form."""
+        self.open_link(page, link)
+        view = page.locator('#machineView')
+        expect(view).to_be_visible()
+        self.assertEqual(page.locator('#blockForm').count(), 0)
+        return view.inner_text()
+
+    def sender_link(self):
+        """Applies a template signed with {{name}}, signs it as Sender Person and returns the share link once the
+        address holds its email."""
+        self.apply_template('Late block {{req:date}}', 'Hello.\n\nThank you,\n{{name}}')
+        self.page.locator('#name').fill('Sender Person')
+        self.page.locator('#name').blur()
+        self.address_link(self.page, lambda decoded: '{{name}}' in decoded['state'].get('email', {}).get('body', ''))
+        return self.page.evaluate('location.href')
+
+    def test_an_agent_link_shows_the_stored_email_as_json_with_the_saved_name_without_changing_storage_or_the_address(self):
+        link = self.sender_link()
+        subject = self.page.locator('#subject').input_value()
+        body = self.page.locator('#body').input_value()
+        self.assertIn('Sender Person', body)
+        page = self.new_page({'name': 'Receiver Person'})
+        before = self.storage(page)
+        agent = self.agent_link(link)
+        output = json.loads(self.machine_view(page, agent))
+        self.assertEqual(output, {
+            'to': [self.page.locator('#emailSupport').input_value()], 'subject': subject,
+            'body': body.replace('Sender Person', 'Receiver Person'), 'name': 'Receiver Person', 'complete': True, 'problems': [],
+        })
+        page.wait_for_timeout(300)
+        self.assertEqual(page.evaluate('location.href'), agent)
+        self.assertEqual(self.storage(page), before)
+
+    def test_an_agent_link_shows_no_form_and_saves_nothing_while_its_link_is_read(self):
+        link = self.sender_link()
+        page = self.new_page({'name': 'Receiver Person'})
+        before = self.storage(page)
+        # Decompression yields nothing until the test calls testRelease(), so the link stays being read.
+        page.add_init_script('''{
+          const Real = window.DecompressionStream;
+          const gate = new Promise(resolve => { window.testRelease = resolve; });
+          window.DecompressionStream = class {
+            constructor(format) {
+              const inner = new Real(format);
+              this.writable = inner.writable;
+              this.readable = inner.readable.pipeThrough(new TransformStream({
+                async transform(chunk, controller) { await gate; controller.enqueue(chunk); },
+              }));
+            }
+          };
+        }''')
+        self.open_link(page, self.agent_link(link))
+        page.evaluate('''() => {
+          const name = document.getElementById('name');
+          if (name) { name.value = 'Typed Person'; name.dispatchEvent(new Event('change', {bubbles: true})); }
+        }''')
+        form_while_reading = page.evaluate("!!document.getElementById('blockForm')")
+        page.evaluate('window.testRelease()')
+        expect(page.locator('#machineView')).to_be_visible()
+        self.assertFalse(form_while_reading)
+        self.assertEqual(self.storage(page), before)
+
+    def test_an_agent_link_shows_text_without_problems_signed_with_the_saved_name(self):
+        link = self.sender_link()
+        subject = self.page.locator('#subject').input_value()
+        body = self.page.locator('#body').input_value()
+        text = self.machine_view(self.new_page({'name': 'Receiver Person'}), self.agent_link(link, 'text'))
+        self.assertEqual(text, '\n'.join([
+            'To: ' + self.page.locator('#emailSupport').input_value(), 'Subject: ' + subject, '',
+            body.replace('Sender Person', 'Receiver Person'),
+        ]))
+
+    def test_an_agent_link_of_a_draft_without_recipients_is_incomplete(self):
+        self.sender_link()
+        for checkbox in ['sendSupport', 'sendJeff', 'sendCustom']:
+            self.page.locator(f'#{checkbox}').set_checked(False)
+        self.address_link(self.page, lambda decoded: decoded['state'].get('email', {}).get('to') == [])
+        output = json.loads(self.machine_view(self.new_page({'name': 'Receiver Person'}), self.agent_link(self.page.evaluate('location.href'))))
+        self.assertEqual((output['to'], output['complete'], output['problems']), ([], False, ['No recipient is selected.']))
+
+    def test_an_agent_link_shows_text_with_its_problems_and_keeps_the_name_placeholder_without_a_saved_name(self):
+        self.sender_link()
+        self.page.locator('#date').fill('')
+        decoded = self.address_link(self.page, lambda decoded: decoded['state']['fields'].get('date') == '')
+        subject = self.page.locator('#subject').input_value()
+        self.assertEqual(decoded['state']['email']['body'], 'Hello.\n\nThank you,\n{{name}}')
+        text = self.machine_view(self.new_page(), self.agent_link(self.page.evaluate('location.href'), 'text'))
+        self.assertEqual(text, '\n'.join([
+            'Problems:', '- Required field “date” is empty.',
+            'To: ' + self.page.locator('#emailSupport').input_value(), 'Subject: ' + subject, '',
+            'Hello.\n\nThank you,\n{{name}}',
+        ]))
+
+    def test_an_agent_link_warns_when_its_stored_email_differs_from_the_current_template_but_not_for_manual_edits(self):
+        builtin = self.page.evaluate('FLEX_CLAIMER_DATA.templates.custom')
+        state = {
+            'template': {'key': 'custom', 'builtin': self.page.evaluate('t => FlexShareLink.fingerprint(t.subject, t.body)', builtin)},
+            'fields': {'date': '2026-10-01'},
+            'email': {'to': ['friend@example.com'], 'subject': 'Old subject', 'body': 'Old body'},
+        }
+        output = json.loads(self.machine_view(self.new_page(), self.agent_link(self.make_link(state))))
+        self.assertEqual((output['subject'], output['body'], output['complete']), ('Old subject', 'Old body', True))
+        self.assertEqual(output['problems'], ['The stored email differs from what the current template generates.'])
+        state['edits'] = {'subject': 'Edited subject', 'body': 'Edited body'}
+        output = json.loads(self.machine_view(self.new_page(), self.agent_link(self.make_link(state))))
+        self.assertEqual(output['problems'], [])
+
+    def test_an_agent_link_without_a_readable_share_link_shows_an_empty_incomplete_email(self):
+        page = self.new_page()
+        self.assertEqual(json.loads(self.machine_view(page, URL + '?view=json')), {
+            'to': [], 'subject': '', 'body': '', 'name': '', 'complete': False,
+            'problems': ['The address holds no share link.', 'No recipient is selected.'],
+        })
+        self.assertEqual(self.machine_view(page, URL + '?view=text#v1.damaged'), '\n'.join([
+            'Problems:', '- This link is damaged or incomplete and could not be opened.', '- No recipient is selected.',
+            'To: ', 'Subject: ', '', '',
+        ]))
+
+    def test_an_agent_link_names_the_parts_of_its_share_link_that_could_not_be_restored(self):
+        link = self.make_link({
+            'template': {'key': 'removedType', 'builtin': '0123abcd'}, 'fields': {'station': 7},
+            'email': {'to': ['friend@example.com'], 'subject': 'Subject', 'body': 'Body'}, 'edits': {'subject': 'Subject', 'body': 'Body'},
+        })
+        output = json.loads(self.machine_view(self.new_page(), self.agent_link(link)))
+        self.assertEqual(output['problems'], ['Some parts of this link could not be restored: template, field “station”'])
+
+    def test_an_agent_link_says_when_the_issue_type_of_its_template_no_longer_exists(self):
+        link = self.make_link({
+            'template': {'key': 'removedType', 'subject': 'Old {{station}}', 'body': 'Old body'}, 'fields': {'station': 'Main'},
+            'email': {'to': ['friend@example.com'], 'subject': 'Old Main', 'body': 'Old body'},
+        })
+        output = json.loads(self.machine_view(self.new_page(), self.agent_link(link)))
+        self.assertIn('The issue type from this link no longer exists. Its template opened as Custom.', output['problems'])
+
+    def test_an_agent_link_does_not_count_a_required_name_as_empty_without_a_saved_name(self):
+        self.apply_template('Late block', 'Hello.\n\n{{req:name}}')
+        self.page.locator('#name').fill('Sender Person')
+        self.page.locator('#name').blur()
+        decoded = self.address_link(self.page, lambda decoded: decoded['state'].get('email', {}).get('body') == 'Hello.\n\n{{name}}')
+        agent = self.agent_link(self.page.evaluate('location.href'))
+        output = json.loads(self.machine_view(self.new_page(), agent))
+        self.assertEqual((output['body'], output['complete'], output['problems']), ('Hello.\n\n{{name}}', True, []))
+        output = json.loads(self.machine_view(self.new_page({'name': 'Receiver Person'}), agent))
+        self.assertEqual((output['body'], output['complete'], output['problems']), ('Hello.\n\nReceiver Person', True, []))
+
+    def test_copy_agent_link_copies_the_current_share_link_with_the_json_view_without_checking_the_draft(self):
+        self.page.evaluate('''Object.defineProperty(navigator, 'clipboard', {
+          configurable: true, value: {writeText: async text => {window.testCopied = text;}}
+        });''')
+        self.page.locator('#body').fill('Manual draft')
+        self.page.locator('#date').fill('')
+        self.copy_action('copyAgentLink')
+        self.page.wait_for_function('window.testCopied !== undefined')
+        copied = self.page.evaluate('window.testCopied')
+        self.assertEqual(copied, self.agent_link(self.page.evaluate('location.href')))
+        self.assertEqual(self.decode_link(copied)['state']['edits']['body'], 'Manual draft')
+        self.assertEqual(self.page.locator('#actionStatus').inner_text(),
+                         'JSON link copied. It contains the data you entered, so share it only with people you trust.')
+        self.assertEqual(self.page.locator('#copyAgentLink').text_content(), 'Copy JSON link')
+        self.assertEqual(self.page.locator('#error').inner_text(), '')
+        self.assertEqual(json.loads(self.machine_view(self.new_page(), copied))['body'], 'Manual draft')
+
+    def test_copy_json_link_offers_the_link_in_russian_when_both_clipboard_methods_fail(self):
+        self.page.evaluate('''Object.defineProperty(navigator, 'clipboard', {configurable: true, value: undefined});
+        document.execCommand = () => false;
+        window.prompt = (message, text) => {window.testPromptMessage = message; window.testPromptText = text; return null;};''')
+        self.page.locator('#language').select_option('ru')
+        self.page.locator('#copyMenu > summary').click()
+        self.assertEqual(self.page.locator('#copyAgentLink').inner_text(), 'Копировать ссылку JSON')
+        self.page.locator('#copyAgentLink').click()
+        self.page.wait_for_function('window.testPromptText !== undefined')
+        self.assertEqual(self.page.evaluate('window.testPromptText'), self.agent_link(self.page.evaluate('location.href')))
+        self.assertEqual(self.page.evaluate('window.testPromptMessage'), 'Скопируй ссылку с помощью Ctrl/Cmd+C:')
+        self.assertEqual(self.page.locator('#actionStatus').inner_text(),
+                         'Автоматическое копирование недоступно. Скопируй ссылку из диалога.')
+        self.page.evaluate("Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async () => {}}})")
+        self.copy_action('copyAgentLink')
+        expect(self.page.locator('#actionStatus')).to_have_text(
+            'Ссылка JSON скопирована. В ней есть введённые тобой данные, поэтому делись ею только с теми, кому доверяешь.')
+
+    def test_an_unknown_view_opens_the_form(self):
+        page = self.new_page()
+        self.open_link(page, self.agent_link(self.make_link({'edits': {'subject': 'Linked subject', 'body': 'Linked body'}}), 'xml'))
+        expect(page.locator('#body')).to_have_value('Linked body')
+        self.assertEqual(page.locator('#machineView').count(), 0)
 
     def test_conflicting_defaults_are_rejected_without_changing_the_active_template(self):
         self.apply_template('Day {{weekday "Monday"}}', 'Day {{weekday}}')
