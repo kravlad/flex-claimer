@@ -160,3 +160,10 @@ Resolved with the user during implementation:
 ## Suggested skills
 
 `code-review`, `review-feedback`, `code-quality`, `investigation`.
+
+## Review
+- Branch: `feat/share-link`
+- Fixed point: `cb6372d`
+- Reviewed commit: `ef91ab3`
+- Fix decision: Fix all confirmed findings
+- Fix commits: `33507e9`
