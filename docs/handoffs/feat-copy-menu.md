@@ -90,3 +90,19 @@ New browser tests: `test_copy_toggle_shows_an_icon_and_caret_with_a_translated_n
 ## Suggested skills
 
 `code-review`, `review-feedback`, `code-quality`, `investigation`.
+
+## Review
+- Branch: `feat/copy-menu`
+- Fixed point: `b8668ab`
+- Reviewed commit: `beaacad`
+- Fix decision: fix all confirmed findings. Fixed: More takes no hover style; the phone halves follow a
+  `--buttons-gap` variable; the copied link kinds name their menu items and one loop wires them; tests select
+  menu items by id, not by class; the JSON and text link tests are merged per behaviour (97 browser tests now).
+  Rejected: checks of the caret, icon and sizes, and of element ids, as markup checks (erroneous: the spec asks
+  for them, and ids are the suite's convention); the handoff naming #18 and the plan (erroneous); a fast close
+  and reopen leaving More expanded (unconfirmed).
+- Fix commits: `57cae74`
+- Checks: `node scripts/build.mjs` (reads `src/`): passed, no warnings; `tests/optional-fields.browser.py` (every
+  test loads the changed `src/app.js` and `src/styles.css`): 97/97 passed. Not run: `tests/share-link.test.mjs`
+  (`src/share-link.js` unchanged) and the other node tests (`tests/ui-strings.test.mjs` included): none reads a
+  changed file.
