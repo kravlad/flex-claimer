@@ -207,9 +207,9 @@
   }
 
   // Decides how the page opens a decoded template, given the built-in templates by key; template text is
-  // checked with FlexTemplating.check. Returns plain data: the key to select, the template that overrides it
-  // on this page only, and a note id when the page should tell something ('templateUpdated': the built-in
-  // text changed since the link was made; 'typeRemoved': the text of a type that no longer exists opened
+  // checked with FlexTemplating.check. Returns plain data: the key to select, the template that the type opens
+  // with on this page only, instead of its built-in template, and a note id when the page should tell
+  // something ('templateUpdated': the built-in text changed since the link was made; 'typeRemoved': the text of a type that no longer exists opened
   // as the custom type). Text that fails the check, or a built-in marker of a type that no longer exists,
   // is not restored: the result holds a template problem, and the key only when the type exists.
   function openTemplate(template, builtins) {
@@ -259,8 +259,8 @@
 
   // What the machine view needs from a decoded link ({state, problems} as decode returns it), worked out from the link
   // and the templates alone, as the form would open it: the template as openTemplate chooses it (a link without one
-  // keeps firstKey, the first type, with the browser's saved template for it, else the built-in), and the template's
-  // defaults for the fields the link does not carry. templates and builtins are templates by key, emailText is the
+  // keeps firstKey, the first type, with its built-in template), and the template's
+  // defaults for the fields the link does not carry. builtins are the built-in templates by key, emailText is the
   // text FlexTemplating.email adds around a template, name is the saved name. The email is regenerated with the name
   // as the stored email carries it (the placeholder, or none), so the sender's and the reader's names never count as a
   // difference; an email edited by hand is not compared. The name is never missing: without a saved name the {{name}}
@@ -268,11 +268,11 @@
   // could not be opened as a whole, else also the stored email, the missing required fields and mismatch, and
   // notes: ['typeRemoved'] when the template text of a type that no longer exists opened as the custom type (no
   // notes key otherwise: the 'templateUpdated' note stays out, as mismatch covers a changed template).
-  function machineInput({state: {template, fields = {}, edits, email}, problems}, {templates, builtins, firstKey, name, emailText}) {
+  function machineInput({state: {template, fields = {}, edits, email}, problems}, {builtins, firstKey, name, emailText}) {
     if (wholeLinkProblem(problems)) return {name, problems};
     const opened = template ? openTemplate(template, builtins) : {};
     const key = opened.key || firstKey;
-    const active = opened.template || templates[key] || builtins[key];
+    const active = opened.template || builtins[key];
     const storedSignature = email && `${email.subject}\n${email.body}`.includes('{{name}}') ? '{{name}}' : '';
     const rules = root.FlexTemplating.fields(active.subject, active.body);
     const values = {...rules.defaults};

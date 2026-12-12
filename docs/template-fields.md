@@ -19,7 +19,7 @@ Day (optional): {{weekday}}
 Route (required): {{req:route_id}}
 ```
 
-After applying the template, each custom variable gets one text input labelled
+Each custom variable of the active template gets one text input labelled
 with its name. Repeated references share the same field. Names are case-sensitive,
 start with a Latin letter, and can contain letters, digits, and underscores.
 Nested paths are not supported; names such as `this`, `true`, `if`, `lookup`,
@@ -38,11 +38,16 @@ do not contribute to the generated email or block submission. An empty optional
 date adds no placeholder text.
 
 Edit the references in a Markdown template or the browser's template editor.
-Applying, restoring, and switching templates updates both field visibility and
-required status. Browser-saved templates retain their own references and recreate custom fields
-when selected after a reload. Values are kept while switching or editing templates
-in the current page; custom input values are not stored across page reloads.
-Restoring the default template loads the current repository version.
+Edits in the editor apply to the current email at once and update both field
+visibility and required status; switching templates does too. A built-in template
+is never changed for good. To keep an edited template, use "Save as a separate
+template": it asks for a name and stores an own template in the browser, listed
+under "My templates". Own templates retain their own references and recreate
+custom fields when selected after a reload; "Save" overwrites the selected own
+template. "Discard edits" puts the editor back to the active template, which for a
+built-in template is the current repository version. Values are kept while
+switching or editing templates in the current page; custom input values are not
+stored across page reloads.
 
 ## Default values
 
@@ -59,12 +64,12 @@ Defaults work with standard and custom fields, with or without `req:`. Use a
 valid `YYYY-MM-DD` date and `HH:mm` time. For `block`, set defaults on `date`,
 `start`, and `end` separately. Dates and times keep their usual email formatting.
 
-Applying or switching templates updates untouched inputs to the template's
+Editing or switching templates updates untouched inputs to the template's
 defaults. Once you edit or clear a field, your input takes priority for the rest
 of the current page session, even after switching templates. Clearing a default
 leaves the field empty; a required field then needs a new value.
 
-Default values are saved as part of the template and applied again after a
-reload. Your saved name takes priority over a template default. Repeated
+Default values are part of the template, so an own template applies them again
+after a reload. Your saved name takes priority over a template default. Repeated
 references share one input and may omit the default or repeat the same value;
 different defaults for the same field in the subject or body are rejected.

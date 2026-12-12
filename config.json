@@ -15,5 +15,8 @@
     "stationLabel": "Station:",
     "detailsLabel": "Additional details:",
     "signoff": "Thank you,"
+  },
+  "ownTemplates": {
+    "nameMaxLength": 80
   }
 }

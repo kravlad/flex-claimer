@@ -1,0 +1,233 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import {fileURLToPath} from 'node:url';
+import test from 'node:test';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+// Loads the module into its own realm with only the given web APIs, after the scripts the page loads
+// before it (template checks come from templating.js).
+function load(apis) {
+  const context = vm.createContext({...apis});
+  context.window = context;
+  for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/own-templates.js']) {
+    vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, {filename: file});
+  }
+  return context.FlexOwnTemplates;
+}
+
+const ownTemplates = load({});
+// The module's values come from another realm; a JSON round trip makes them comparable with deepEqual.
+const plain = value => JSON.parse(JSON.stringify(value));
+
+test('menuKey prefixes the id with own:', () => {
+  assert.equal(ownTemplates.menuKey('0123456789abcdef'), 'own:0123456789abcdef');
+});
+
+test('idOf returns the id of an own menu key and null for a built-in or any other key', () => {
+  assert.equal(ownTemplates.idOf('own:0123456789abcdef'), '0123456789abcdef');
+  assert.equal(ownTemplates.idOf('late'), null);
+  assert.equal(ownTemplates.idOf('custom'), null);
+});
+
+test('newId is 16 lowercase hex chars of 8 random bytes from crypto.getRandomValues', () => {
+  const bytes = [0x00, 0x0f, 0x10, 0xab, 0xcd, 0xef, 0x7f, 0xff];
+  const crypto = {getRandomValues: array => (array.set(bytes), array)};
+  assert.equal(load({crypto}).newId(), '000f10abcdef7fff');
+});
+
+test('sameName ignores case but not accents', () => {
+  assert.equal(ownTemplates.sameName('Late block', 'LATE Block'), true);
+  assert.equal(ownTemplates.sameName('Опоздание', 'опоздание'), true);
+  assert.equal(ownTemplates.sameName('Cafe', 'Café'), false);
+  assert.equal(ownTemplates.sameName('Late', 'Later'), false);
+});
+
+test('sorted returns a new list ordered by name ignoring case, keeping the order of names that compare equal', () => {
+  const list = [{id: '1', name: 'beta'}, {id: '2', name: 'Alpha'}, {id: '3', name: 'gamma'}, {id: '4', name: 'alpha'}];
+  assert.deepEqual(plain(ownTemplates.sorted(list).map(({id}) => id)), ['2', '4', '1', '3']);
+  assert.deepEqual(list.map(({id}) => id), ['1', '2', '3', '4']);
+});
+
+// The built-in templates by issue type key, as the page passes them to parse.
+const builtins = {late: {subject: 'Late', body: 'I was late.'}, other: {subject: 'Other', body: 'Something else.'}};
+const firstId = '0123456789abcdef', secondId = 'fedcba9876543210', thirdId = '00000000ffffffff';
+
+test('parse reads no own templates from a stored value that is not a list', () => {
+  for (const value of [undefined, null, 'late', 1, {}, {length: 1, 0: {}}]) {
+    assert.deepEqual(plain(ownTemplates.parse(value, builtins)), []);
+  }
+});
+
+test('parse keeps valid entries as plain data in stored order, with the name trimmed and other fields left out', () => {
+  const value = [
+    {id: firstId, name: '  Late again ', subject: 'Late {{date}}', body: 'I was late.\n', extra: true},
+    {id: secondId, name: 'Other', subject: 'Other', body: 'Body'},
+  ];
+  assert.deepEqual(plain(ownTemplates.parse(value, builtins)), [
+    {id: firstId, name: 'Late again', subject: 'Late {{date}}', body: 'I was late.\n'},
+    {id: secondId, name: 'Other', subject: 'Other', body: 'Body'},
+  ]);
+});
+
+// A valid stored entry with the given id and name.
+const entry = (id, name, more = {}) => ({id, name, subject: 'Subject', body: 'Body', ...more});
+
+test('parse drops entries that are not objects or whose id is not 16 lowercase hex chars', () => {
+  const value = [
+    null, 'late', 7, [firstId],
+    entry(undefined, 'No id'), entry(12, 'Number id'), entry('0123456789ABCDEF', 'Upper case'),
+    entry('0123456789abcde', 'Short'), entry('0123456789abcdef0', 'Long'), entry('0123456789abcdeg', 'Not hex'),
+    entry(firstId, 'Kept'),
+  ];
+  assert.deepEqual(plain(ownTemplates.parse(value, builtins)), [entry(firstId, 'Kept')]);
+});
+
+test('parse keeps only the first entry of an id that is stored more than once', () => {
+  const value = [entry(firstId, 'First'), entry(secondId, 'Second'), entry(firstId, 'Repeated')];
+  assert.deepEqual(plain(ownTemplates.parse(value, builtins)), [entry(firstId, 'First'), entry(secondId, 'Second')]);
+});
+
+test('parse drops entries whose name is not a string or is empty after trimming', () => {
+  const value = [entry(firstId, undefined), entry(secondId, 5), entry(thirdId, ' \n\t'), entry('1111111111111111', 'Kept')];
+  assert.deepEqual(plain(ownTemplates.parse(value, builtins)), [entry('1111111111111111', 'Kept')]);
+});
+
+test('parse keeps only the first kept entry of a name, comparing trimmed names without case', () => {
+  const value = [
+    entry(firstId, 'late'), entry(secondId, 'Late'), entry(thirdId, ' LATE '), entry('1111111111111111', 'Láte'),
+  ];
+  assert.deepEqual(plain(ownTemplates.parse(value, builtins)), [entry(firstId, 'late'), entry('1111111111111111', 'Láte')]);
+});
+
+test('parse drops entries whose subject or body is not a string or is empty after trimming', () => {
+  const value = [
+    entry(firstId, 'No subject', {subject: undefined}), entry(secondId, 'Number body', {body: 3}),
+    entry(thirdId, 'Blank subject', {subject: '  '}), entry('1111111111111111', 'Blank body', {body: '\n'}),
+    entry('2222222222222222', 'Kept'),
+  ];
+  assert.deepEqual(plain(ownTemplates.parse(value, builtins)), [entry('2222222222222222', 'Kept')]);
+});
+
+test('parse drops entries whose subject and body fail the template check, so a later entry may take their name', () => {
+  const value = [
+    entry(firstId, 'Late', {subject: 'Late {{date'}), entry(secondId, 'Other', {body: '{{#if note}}Note'}),
+    entry(thirdId, 'Conflict', {subject: '{{date "2026-01-01"}}', body: '{{date "2026-01-02"}}'}),
+    entry('1111111111111111', 'late'),
+  ];
+  assert.deepEqual(plain(ownTemplates.parse(value, builtins)), [entry('1111111111111111', 'late')]);
+});
+
+test('parse keeps a base on a built-in template as plain data', () => {
+  const base = {key: 'late', subject: 'Late', body: 'I was late.', extra: 1};
+  const kept = entry(firstId, 'Late again', {base: {key: 'late', subject: 'Late', body: 'I was late.'}});
+  assert.deepEqual(plain(ownTemplates.parse([entry(firstId, 'Late again', {base})], builtins)), [kept]);
+});
+
+test('parse keeps a base on another kept own template, also one stored after it', () => {
+  const base = {id: secondId, subject: 'Subject', body: 'Body'};
+  const value = [entry(firstId, 'Copy', {base: {...base, extra: 1}}), entry(secondId, 'Original')];
+  assert.deepEqual(plain(ownTemplates.parse(value, builtins)), [entry(firstId, 'Copy', {base}), entry(secondId, 'Original')]);
+});
+
+test('parse drops a malformed base or one naming a missing template, and keeps the entry without it', () => {
+  const text = {subject: 'Base subject', body: 'Base body'};
+  const bases = [
+    null, 'late', {key: 'late'}, {key: 'late', subject: 1, body: 'Body'}, {key: 'late', subject: 'Subject', body: null},
+    {key: 'missing', ...text}, {key: 'toString', ...text}, {key: 1, ...text},
+    {id: 'aaaaaaaaaaaaaaaa', ...text}, {id: thirdId, ...text}, {...text},
+  ];
+  const ids = bases.map((_, index) => index.toString(16).padStart(16, '0'));
+  const value = [...bases.map((base, index) => entry(ids[index], `Template ${index}`, {base})), entry(thirdId, '', {base: null})];
+  // The last stored base points at its own entry.
+  value.push(entry(secondId, 'Self', {base: {id: secondId, ...text}}));
+  assert.deepEqual(plain(ownTemplates.parse(value, builtins)),
+    [...ids.map((id, index) => entry(id, `Template ${index}`)), entry(secondId, 'Self')]);
+});
+
+test('parse reads the base of the kept entry when a dropped entry stored before it has the same id', () => {
+  const base = {key: 'other', subject: 'Other', body: 'Something else.'};
+  const value = [entry(firstId, ' ', {base: {key: 'late', subject: 'Late', body: 'I was late.'}}), entry(firstId, 'Kept', {base})];
+  assert.deepEqual(plain(ownTemplates.parse(value, builtins)), [entry(firstId, 'Kept', {base})]);
+});
+
+// Own templates as parse returns them.
+const saved = [entry(firstId, 'Late again'), entry(secondId, 'Other')];
+
+test('checkName returns the trimmed name when it is valid and new', () => {
+  assert.deepEqual(plain(ownTemplates.checkName('  Late block \n', saved, {maxLength: 80})), {name: 'Late block'});
+});
+
+test('checkName reports an empty name when nothing but whitespace was typed', () => {
+  for (const input of ['', '   ', '\n\t']) {
+    assert.deepEqual(plain(ownTemplates.checkName(input, saved, {maxLength: 80})), {problem: 'empty'});
+  }
+});
+
+test('checkName reports a trimmed name longer than maxLength UTF-16 code units as too long', () => {
+  assert.deepEqual(plain(ownTemplates.checkName('  abcde  ', saved, {maxLength: 5})), {name: 'abcde'});
+  assert.deepEqual(plain(ownTemplates.checkName('abcdef', saved, {maxLength: 5})), {problem: 'tooLong'});
+  // Each emoji is two UTF-16 code units.
+  assert.deepEqual(plain(ownTemplates.checkName('🚚🚚', saved, {maxLength: 4})), {name: '🚚🚚'});
+  assert.deepEqual(plain(ownTemplates.checkName('🚚🚚🚚', saved, {maxLength: 5})), {problem: 'tooLong'});
+});
+
+test('checkName returns the saved template with the same name, ignoring case, as the clash', () => {
+  const result = ownTemplates.checkName(' LATE again', saved, {maxLength: 80});
+  assert.equal(result.name, 'LATE again');
+  assert.equal(result.clash, saved[0]);
+  assert.deepEqual(Object.keys(result), ['name', 'clash']);
+});
+
+test('checkName does not report the template with exceptId as a clash, so a template may keep its own name', () => {
+  assert.deepEqual(plain(ownTemplates.checkName('late Again', saved, {maxLength: 80, exceptId: firstId})), {name: 'late Again'});
+  assert.equal(ownTemplates.checkName('Other', saved, {maxLength: 80, exceptId: firstId}).clash, saved[1]);
+});
+
+test('saveAs appends a new own template with the given id and leaves the input list unchanged', () => {
+  const list = [entry(firstId, 'Late again')];
+  const result = ownTemplates.saveAs(list, {name: 'New', subject: 'New subject', body: 'New body'}, {id: secondId});
+  const template = {id: secondId, name: 'New', subject: 'New subject', body: 'New body'};
+  assert.deepEqual(plain(result), {list: [entry(firstId, 'Late again'), template], template});
+  assert.equal(result.list.at(-1), result.template);
+  assert.deepEqual(list, [entry(firstId, 'Late again')]);
+});
+
+test('saveAs keeps the base as a copy of plain data', () => {
+  const base = {key: 'late', subject: 'Late', body: 'I was late.'};
+  const {template} = ownTemplates.saveAs([], {name: 'New', subject: 'S', body: 'B', base}, {id: secondId});
+  assert.deepEqual(plain(template), {id: secondId, name: 'New', subject: 'S', body: 'B', base});
+  assert.notEqual(template.base, base);
+});
+
+test('saveAs with replace keeps the replaced template id and position and takes the new name, text and base', () => {
+  const old = entry(firstId, 'Late again', {base: {key: 'late', subject: 'Late', body: 'I was late.'}});
+  const list = [old, entry(secondId, 'Other')];
+  const base = {id: secondId, subject: 'Subject', body: 'Body'};
+  const result = ownTemplates.saveAs(list, {name: 'LATE AGAIN', subject: 'S', body: 'B', base}, {replace: old, id: thirdId});
+  const template = {id: firstId, name: 'LATE AGAIN', subject: 'S', body: 'B', base};
+  assert.deepEqual(plain(result), {list: [template, entry(secondId, 'Other')], template});
+  const {template: plainText} = ownTemplates.saveAs(list, {name: 'Late', subject: 'S', body: 'B'}, {replace: old, id: thirdId});
+  assert.deepEqual(plain(plainText), {id: firstId, name: 'Late', subject: 'S', body: 'B'});
+  assert.equal(list[0], old);
+  assert.equal(old.name, 'Late again');
+});
+
+test('saveAs with replace drops a base on the replaced template itself', () => {
+  const old = entry(firstId, 'Late again');
+  const base = {id: firstId, subject: 'Subject', body: 'Body'};
+  const {template} = ownTemplates.saveAs([old], {name: 'Late again', subject: 'S', body: 'B', base}, {replace: old, id: thirdId});
+  assert.deepEqual(plain(template), {id: firstId, name: 'Late again', subject: 'S', body: 'B'});
+});
+
+test('overwrite replaces only the subject and body of the template with the id and leaves the input list unchanged', () => {
+  const base = {key: 'late', subject: 'Late', body: 'I was late.'};
+  const list = [entry(firstId, 'Late again', {base}), entry(secondId, 'Other')];
+  const result = ownTemplates.overwrite(list, firstId, {subject: 'New subject', body: 'New body'});
+  assert.deepEqual(plain(result), [
+    {id: firstId, name: 'Late again', subject: 'New subject', body: 'New body', base}, entry(secondId, 'Other'),
+  ]);
+  assert.equal(result[1], list[1]);
+  assert.deepEqual(list[0], entry(firstId, 'Late again', {base}));
+});

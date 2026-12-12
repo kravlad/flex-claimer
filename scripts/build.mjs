@@ -12,6 +12,8 @@
 //     stationLabel      appended as "<stationLabel> <station>" when the template has no {{station}}
 //     detailsLabel      appended above the details when the template has no {{details}}
 //     signoff           appended (followed by the name) when the template has no {{name}}
+//   ownTemplates.nameMaxLength — the longest own template name (a positive integer, in UTF-16 code units, as
+//     String.length counts them, after trimming); a longer name is not saved.
 //
 // translations/ru.json — Russian UI translations. English is the default language; keys are the English UI strings.
 //   The build warns about each UI text of the page that has no translation (see scripts/ui-strings.mjs).
@@ -73,6 +75,7 @@ function checkConfig(config) {
   for (const key of emailTextKeys) {
     if (typeof config.emailText?.[key] !== 'string' || !config.emailText[key]) errors.push(`config.json: emailText.${key} must be a non-empty string`);
   }
+  if (!Number.isInteger(config.ownTemplates?.nameMaxLength) || config.ownTemplates.nameMaxLength < 1) errors.push('config.json: ownTemplates.nameMaxLength must be a positive integer');
 }
 
 function checkTranslations(ru) {

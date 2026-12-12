@@ -19,8 +19,11 @@ compressed and uncompressed encoding, versions, damaged and partially valid link
 notice texts, and the machine view of a link: what it reads from a link and the
 templates (template choice, field defaults, missing fields, the mismatch warning and
 the removed type note), `complete` and `problems`, and its
-JSON and text formatting), without
-installing npm dependencies.
+JSON and text formatting), and the own templates module tests
+(`own-templates.test.mjs`: menu keys and ids, names compared without case, the
+alphabetical order, reading stored own templates and their bases (invalid entries
+and bases are dropped), name checks, and saving, replacing and overwriting a
+template), without installing npm dependencies.
 
 Browser checks use Python 3 and Playwright. Install Playwright in a virtual
 environment (`python -m pip install playwright`) and provide Chromium: the runner
@@ -36,7 +39,7 @@ python3 tests/optional-fields.browser.py
 
 The browser suite loads the built HTML through a local Playwright route; it needs
 no server or external network access. Each test gets fresh browser storage. It
-checks default templates, template editing/reset/persistence, conditions and
+checks default templates, the "My templates" group and its order, live template editing (manual email edits kept, invalid text keeping the last valid email and disabling the save buttons), Discard edits, Save as a separate template and Save, the name rules and the replace question, own templates across reloads and without browser storage, stored per-type replacements ignored and dropped, the machine view without a template using the first type's built-in template, conditions and
 comments, required field validation, custom text fields, defaults and manual
 input priority (including cleared fields), the copy menu (its icon toggle with a
 translated name and tooltip, the More group: collapsed on every opening, its

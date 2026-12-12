@@ -500,8 +500,8 @@ const inputBuiltins = {
   signed: {subject: 'Hello', body: 'Hi {{name}}', label: 'Signed'},
   need: {subject: 'Need {{req:date}}', body: 'At {{req:station}} {{details "none"}} {{req:name}}', label: 'Need'},
 };
-// The input of machineInput with the built-in templates, no saved templates and the first type 'late', unless overridden.
-const inputOptions = (options = {}) => ({templates: {}, builtins: inputBuiltins, firstKey: 'late', name: 'Ann', emailText, ...options});
+// The input of machineInput with the built-in templates and the first type 'late', unless overridden.
+const inputOptions = (options = {}) => ({builtins: inputBuiltins, firstKey: 'late', name: 'Ann', emailText, ...options});
 const lateEmail = {to: ['support@example.com'], subject: 'Late January 2, 2026', body: 'Hi\n\nThanks,'};
 
 test('machineInput of a link that could not be opened as a whole returns only the name and the problems', () => {
@@ -509,25 +509,21 @@ test('machineInput of a link that could not be opened as a whole returns only th
   assert.deepEqual(plain(shareLink.machineInput({state: {}, problems}, inputOptions())), {name: 'Ann', problems});
 });
 
-test('machineInput opens a built-in marker as the current built-in text, even over a saved template of that type', () => {
+test('machineInput opens a built-in marker as the current built-in text', () => {
   const decoded = {state: {template: lateMarker, fields: {date: '2026-01-02'}, email: lateEmail}, problems: []};
-  const saved = {late: {subject: 'Saved {{date}}', body: 'Saved'}};
-  assert.deepEqual(plain(shareLink.machineInput(decoded, inputOptions({templates: saved}))), {name: 'Ann', email: lateEmail, problems: [], missing: [], mismatch: false});
+  assert.deepEqual(plain(shareLink.machineInput(decoded, inputOptions())), {name: 'Ann', email: lateEmail, problems: [], missing: [], mismatch: false});
 });
 
-test('machineInput opens template text carried by the link, ignoring the built-in and the saved template', () => {
+test('machineInput opens template text carried by the link, ignoring the built-in template', () => {
   const template = {key: 'late', subject: 'Mine {{date}}', body: 'Own'};
   const email = {to: [], subject: 'Mine January 2, 2026', body: 'Own\n\nThanks,'};
   const decoded = {state: {template, fields: {date: '2026-01-02'}, email}, problems: []};
-  const saved = {late: {subject: 'Saved {{date}}', body: 'Saved'}};
-  assert.equal(shareLink.machineInput(decoded, inputOptions({templates: saved})).mismatch, false);
+  assert.equal(shareLink.machineInput(decoded, inputOptions()).mismatch, false);
 });
 
-test('machineInput without a template in the link uses the saved template of the first type, else its built-in one', () => {
+test('machineInput without a template in the link uses the built-in template of the first type', () => {
   const email = {to: [], subject: 'Saved January 2, 2026', body: 'Saved\n\nThanks,'};
   const decoded = {state: {fields: {date: '2026-01-02'}, email}, problems: []};
-  const saved = {late: {subject: 'Saved {{date}}', body: 'Saved'}};
-  assert.equal(shareLink.machineInput(decoded, inputOptions({templates: saved})).mismatch, false);
   assert.equal(shareLink.machineInput(decoded, inputOptions()).mismatch, true);
   const builtin = {state: {fields: {date: '2026-01-02'}, email: lateEmail}, problems: []};
   assert.equal(shareLink.machineInput(builtin, inputOptions()).mismatch, false);
