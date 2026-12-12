@@ -293,6 +293,13 @@
   }
   const copyMenu=$('copyMenu'),copyToggle=copyMenu.querySelector('summary');
   document.addEventListener('click',event=>{if(!copyMenu.contains(event.target))copyMenu.open=false;});
+  // More is a group entry of the Copy menu: it folds the less common copies away, and the menu always starts with its
+  // short top level. The state is exposed through aria-expanded. The `toggle` event fires after the menu has opened,
+  // so it also collapses More on closing: the collapsed state is already in place when the menu is next shown.
+  const copyMore=$('copyMore'),copyMoreItems=$('copyMoreItems');
+  function setCopyMore(expanded){copyMore.setAttribute('aria-expanded',String(expanded));copyMoreItems.hidden=!expanded;}
+  copyMore.addEventListener('click',()=>setCopyMore(copyMoreItems.hidden));
+  copyMenu.addEventListener('toggle',()=>setCopyMore(false));
   document.addEventListener('keydown',event=>{
     if(event.key==='Escape'&&copyMenu.open){event.preventDefault();copyMenu.open=false;copyToggle.focus();}
   });
@@ -367,11 +374,12 @@
     });
   }
   $('share').addEventListener('click',shareEmailBody);
-  // The links the copy menu puts on the clipboard, by kind: the view the link opens (none: the form; json: the machine
-  // view of an agent link) and the status the page then shows (texts in share-link.js, checked for translations).
+  // The links the copy menu puts on the clipboard, by kind: the view the link opens (none: the form; json, text: the machine
+  // view of an agent link as JSON or plain text) and the status the page then shows (texts in share-link.js, checked for translations).
   const copiedLinks={
     share:{status:linkTexts.copied.share},
     agent:{view:'json',status:linkTexts.copied.agent},
+    text:{view:'text',status:linkTexts.copied.text},
   };
   // Copies the page address with the current draft as a link of the given kind of copiedLinks.
   // Unlike the email copies it does not check the draft: a share link may carry unfinished work.
@@ -388,6 +396,7 @@
   }
   $('copyShareLink').addEventListener('click',()=>copyShareLink('share'));
   $('copyAgentLink').addEventListener('click',()=>copyShareLink('agent'));
+  $('copyTextLink').addEventListener('click',()=>copyShareLink('text'));
   $('blockForm').addEventListener('submit',event=>{event.preventDefault();$('createEmail').click();});
   applyLanguage();updateRecipientHint();loadEditor();render();
   // Once the link is processed, user edits write the draft; only an applied draft replaces the link at once,

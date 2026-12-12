@@ -38,7 +38,10 @@ The browser suite loads the built HTML through a local Playwright route; it need
 no server or external network access. Each test gets fresh browser storage. It
 checks default templates, template editing/reset/persistence, conditions and
 comments, required field validation, custom text fields, defaults and manual
-input priority (including cleared fields), the copy menu, plain text, single-line
+input priority (including cleared fields), the copy menu (its icon toggle with a
+translated name and tooltip, the More group: collapsed on every opening, its
+keyboard toggling and the closing rules), the action button rows on phones (with
+and without a share API) and on a desktop, plain text, single-line
 JSON strings, JSON email objects with validated recipients (including clipboard
 fallbacks), sharing the email body, hidden values, manual
 drafts, time field layout, and the Russian mobile form. It also checks share
@@ -51,7 +54,7 @@ types, and links without compression support. The machine view
 (`?view=json` and `?view=text`) is checked for the stored email with and without a
 saved name and problems, empty required fields (a required name without a saved name
 is not empty), missing recipients, damaged or missing links, a changed template, a removed issue type, an
-unknown view, no form and no saving while a link is read, and Copy JSON link
-(including the Russian manual fallback); copied links keep only their own view from
+unknown view, no form and no saving while a link is read, and Copy JSON link and
+Copy text link (each including the Russian manual fallback); copied links keep only their own view from
 the page's query. Template syntax is documented in
 [template-fields.md](../docs/template-fields.md). It generates no email and sends nothing.

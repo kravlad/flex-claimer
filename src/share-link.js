@@ -174,6 +174,7 @@
     copied: {
       share: 'Share link copied. It contains the data you entered, so share it only with people you trust.',
       agent: 'JSON link copied. It contains the data you entered, so share it only with people you trust.',
+      text: 'Text link copied. It contains the data you entered, so share it only with people you trust.',
     },
   };
 

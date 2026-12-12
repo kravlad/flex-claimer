@@ -81,11 +81,16 @@ class OptionalFieldsTests(unittest.TestCase):
         self.page.locator('#saveTemplate').click()
         self.assertEqual(self.page.locator('#templateSubject').input_value(), subject)
 
+    # Copy menu items that sit under More instead of on the top level of the menu.
+    COPY_MORE_ITEMS = ('copyOneLine', 'copyJson', 'copyAgentLink', 'copyTextLink')
+
     def copy_action(self, action):
-        """Open the Copy menu and select the given action button (an element id)."""
+        """Open the Copy menu, expand More when the given action button (an element id) sits under it, and select it."""
         toggle = self.page.locator('#copyMenu > summary')
         self.assertEqual(toggle.count(), 1)
         toggle.click()
+        if action in self.COPY_MORE_ITEMS:
+            self.page.locator('#copyMore').click()
         self.page.locator(f'#{action}').click()
 
     def load_with_share(self, share='resolve', platform='Linux x86_64'):
@@ -641,12 +646,14 @@ class OptionalFieldsTests(unittest.TestCase):
         self.assertEqual(button.count(), 1)
         toggle = self.page.locator('#copyMenu > summary')
         self.assertEqual(toggle.count(), 1)
-        self.assertEqual(toggle.inner_text(), 'Копировать')
+        expect(toggle).to_have_accessible_name('Копировать')
         for width in [900, 375]:
             with self.subTest(width=width):
                 self.page.set_viewport_size({'width': width, 'height': 900})
                 self.assertFalse(button.is_visible())
                 toggle.click()
+                self.assertFalse(button.is_visible())
+                self.page.locator('#copyMore').click()
                 self.assertTrue(button.is_visible())
                 self.assertEqual(button.inner_text(), 'Копировать одной строкой')
                 self.assertEqual(self.page.locator('#copyJson').inner_text(), 'Копировать как JSON-объект')
@@ -875,30 +882,173 @@ class OptionalFieldsTests(unittest.TestCase):
         self.assertEqual((box['width'], box['height']), (44, 44))
         self.assertEqual(self.page.locator('#share svg').bounding_box()['width'], 20)
 
+    def test_phone_layout_puts_create_email_on_its_own_row_and_share_and_copy_in_equal_halves(self):
+        self.load_with_share()
+        for width in [375, 320]:
+            with self.subTest(width=width):
+                self.page.set_viewport_size({'width': width, 'height': 812})
+                create = self.page.locator('#createEmail').bounding_box()
+                share = self.page.locator('#share').bounding_box()
+                copy = self.page.locator('#copyMenu > summary').bounding_box()
+                self.assertGreaterEqual(share['y'], create['y'] + create['height'])
+                self.assertAlmostEqual(copy['y'], share['y'], delta=1)
+                self.assertAlmostEqual(share['width'], copy['width'], delta=1)
+                self.assertAlmostEqual(share['x'], create['x'], delta=1)
+                self.assertAlmostEqual(copy['x'] + copy['width'], create['x'] + create['width'], delta=1)
+                self.assertTrue(self.page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
+
+    def test_phone_layout_without_a_share_api_gives_copy_the_whole_second_row(self):
+        self.load_with_share(None)
+        for width in [375, 320]:
+            with self.subTest(width=width):
+                self.page.set_viewport_size({'width': width, 'height': 812})
+                create = self.page.locator('#createEmail').bounding_box()
+                copy = self.page.locator('#copyMenu > summary').bounding_box()
+                self.assertGreaterEqual(copy['y'], create['y'] + create['height'])
+                self.assertAlmostEqual(copy['x'], create['x'], delta=1)
+                self.assertAlmostEqual(copy['width'], create['width'], delta=1)
+
+    def test_desktop_layout_keeps_the_action_buttons_in_one_row(self):
+        self.load_with_share()
+        self.page.set_viewport_size({'width': 1200, 'height': 900})
+        centres = []
+        for selector in ['#createEmail', '#share', '#copyMenu > summary']:
+            box = self.page.locator(selector).bounding_box()
+            centres.append(box['y'] + box['height'] / 2)
+        self.assertAlmostEqual(centres[0], centres[1], delta=1)
+        self.assertAlmostEqual(centres[0], centres[2], delta=1)
+
+    def test_copy_toggle_shows_an_icon_and_caret_with_a_translated_name_and_tooltip(self):
+        """The Copy menu toggle is an icon and a caret; its name and tooltip follow the language."""
+        toggle = self.page.locator('#copyMenu > summary')
+        self.assertNotIn('Copy', toggle.inner_text())
+        self.assertEqual(toggle.evaluate("el => getComputedStyle(el, '::after').content"), '"▾"')
+        icon = toggle.locator('svg')
+        self.assertEqual(icon.count(), 1)
+        self.assertTrue(icon.is_visible())
+        self.assertEqual(icon.bounding_box()['width'], 20)
+        self.assertEqual(toggle.bounding_box()['height'], 44)
+        for language, name in [('en', 'Copy'), ('ru', 'Копировать'), ('en', 'Copy')]:
+            with self.subTest(language=language):
+                self.page.locator('#language').select_option(language)
+                expect(toggle).to_have_accessible_name(name)
+                self.assertEqual(toggle.get_attribute('title'), name)
+
+    def visible_copy_items(self):
+        """Texts of the visible items of the open Copy menu, in the order they appear."""
+        return self.page.locator('.copy-options button:visible').all_inner_texts()
+
+    def test_copy_menu_lists_text_and_share_link_then_more_which_holds_the_other_copies(self):
+        self.page.locator('#copyMenu > summary').click()
+        self.assertEqual(self.visible_copy_items(), ['Copy text', 'Copy share link', 'More'])
+        for item in ['copyOneLine', 'copyJson', 'copyAgentLink', 'copyTextLink']:
+            self.assertFalse(self.page.locator(f'#{item}').is_visible())
+        self.page.locator('#copyMore').click()
+        self.assertEqual(self.visible_copy_items(), [
+            'Copy text', 'Copy share link', 'More', 'Copy as one line', 'Copy as JSON object', 'Copy JSON link',
+            'Copy text link'])
+
+    def test_more_is_collapsed_on_every_opening_and_toggles_by_click_enter_and_space(self):
+        toggle = self.page.locator('#copyMenu > summary')
+        more = self.page.locator('#copyMore')
+        items = self.page.locator('#copyJson')
+        toggle.click()
+        expect(more).to_have_attribute('aria-expanded', 'false')
+        self.assertFalse(items.is_visible())
+        for press in [more.click, lambda: more.press('Enter'), lambda: more.press('Space')]:
+            more.focus()
+            press()
+            expect(more).to_have_attribute('aria-expanded', 'true')
+            self.assertTrue(items.is_visible())
+            press()
+            expect(more).to_have_attribute('aria-expanded', 'false')
+            self.assertFalse(items.is_visible())
+        more.click()
+        self.assertTrue(items.is_visible())
+        self.page.keyboard.press('Escape')
+        toggle.click()
+        expect(more).to_have_attribute('aria-expanded', 'false')
+        self.assertFalse(items.is_visible())
+        more.click()
+        items.click()
+        toggle.click()
+        expect(more).to_have_attribute('aria-expanded', 'false')
+        self.assertFalse(items.is_visible())
+
+    def test_hovering_over_more_does_not_expand_it(self):
+        self.page.locator('#copyMenu > summary').click()
+        more = self.page.locator('#copyMore')
+        more.hover()
+        expect(more).to_have_attribute('aria-expanded', 'false')
+        self.assertFalse(self.page.locator('#copyJson').is_visible())
+
+    def test_escape_outside_click_and_selecting_an_item_under_more_close_the_whole_menu(self):
+        toggle = self.page.locator('#copyMenu > summary')
+        menu = self.page.locator('#copyMenu')
+        items = self.page.locator('#copyJson')
+        for dismiss, focus_returns in [(lambda: self.page.keyboard.press('Escape'), True),
+                                       (lambda: self.page.locator('#emailHeading').click(), False),
+                                       (lambda: items.click(), False)]:
+            toggle.click()
+            self.page.locator('#copyMore').click()
+            self.assertTrue(items.is_visible())
+            dismiss()
+            self.assertFalse(menu.evaluate('el => el.open'))
+            self.assertFalse(items.is_visible())
+            if focus_returns:
+                self.assertTrue(toggle.evaluate('el => el === document.activeElement'))
+
+    def test_more_is_translated(self):
+        self.page.locator('#language').select_option('ru')
+        self.page.locator('#copyMenu > summary').click()
+        self.assertEqual(self.page.locator('#copyMore').inner_text(), 'Ещё')
+
+    def test_more_shows_a_caret_that_follows_its_state_and_its_items_line_up_inside_the_viewport(self):
+        self.page.locator('#copyMenu > summary').click()
+        more = self.page.locator('#copyMore')
+        caret = lambda: more.evaluate("el => getComputedStyle(el, '::after').content")
+        self.assertEqual(caret(), '"▾"')
+        more.click()
+        self.assertEqual(caret(), '"▴"')
+        for width in [900, 375, 320]:
+            with self.subTest(width=width):
+                self.page.set_viewport_size({'width': width, 'height': 812})
+                boxes = [self.page.locator(f'#{item}').bounding_box()
+                         for item in ['copy', 'copyShareLink', 'copyMore', 'copyOneLine', 'copyJson', 'copyAgentLink',
+                                     'copyTextLink']]
+                self.assertEqual(len({box['x'] for box in boxes}), 1)
+                self.assertEqual(len({box['width'] for box in boxes}), 1)
+                for upper, lower in zip(boxes, boxes[1:]):
+                    self.assertEqual(lower['y'] - (upper['y'] + upper['height']), 4)
+                for box in boxes:
+                    self.assertGreaterEqual(box['x'], 0)
+                    self.assertGreaterEqual(box['y'], 0)
+                    self.assertLessEqual(box['x'] + box['width'], width)
+                self.assertTrue(self.page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
+
     def test_copy_menu_supports_keyboard_and_dismissal(self):
         toggle = self.page.locator('#copyMenu > summary')
         self.assertEqual(toggle.count(), 1)
-        self.assertFalse(self.page.locator('#copyOneLine').is_visible())
-        self.assertFalse(self.page.locator('#copyJson').is_visible())
+        self.assertFalse(self.page.locator('#copy').is_visible())
         toggle.focus()
         toggle.press('Enter')
-        self.assertTrue(self.page.locator('#copyJson').is_visible())
+        self.assertTrue(self.page.locator('#copy').is_visible())
         toggle.press('Tab')
         self.assertTrue(self.page.locator('#copy').evaluate('el => el === document.activeElement'))
         self.page.keyboard.press('Escape')
-        self.assertFalse(self.page.locator('#copyJson').is_visible())
+        self.assertFalse(self.page.locator('#copy').is_visible())
         self.assertTrue(toggle.evaluate('el => el === document.activeElement'))
         toggle.press('Space')
-        self.assertTrue(self.page.locator('#copyJson').is_visible())
-        for _ in range(6):
+        self.assertTrue(self.page.locator('#copy').is_visible())
+        for _ in range(4):
             self.page.keyboard.press('Tab')
         self.assertTrue(self.page.locator('.help > summary').evaluate('el => el === document.activeElement'))
         self.page.keyboard.press('Escape')
-        self.assertFalse(self.page.locator('#copyJson').is_visible())
+        self.assertFalse(self.page.locator('#copy').is_visible())
         self.assertTrue(toggle.evaluate('el => el === document.activeElement'))
         toggle.press('Enter')
         self.page.locator('#emailHeading').click()
-        self.assertFalse(self.page.locator('#copyJson').is_visible())
+        self.assertFalse(self.page.locator('#copy').is_visible())
 
     def decode_link(self, link, page=None):
         """Decodes a share link in the page with the page's own module; returns {state, problems}."""
@@ -932,14 +1082,16 @@ class OptionalFieldsTests(unittest.TestCase):
           configurable: true, value: {writeText: async text => {window.testCopied = text;}}
         });''')
         copied = []
-        for action in ['copyShareLink', 'copyAgentLink']:
+        for action in ['copyShareLink', 'copyAgentLink', 'copyTextLink']:
             page.evaluate('window.testCopied = undefined')
             page.locator('#copyMenu > summary').click()
+            if action in self.COPY_MORE_ITEMS:
+                page.locator('#copyMore').click()
             page.locator(f'#{action}').click()
             page.wait_for_function('window.testCopied !== undefined')
             copied.append(page.evaluate('window.testCopied'))
         fragment = page.evaluate('location.hash')
-        self.assertEqual(copied, [URL + fragment, URL + '?view=json' + fragment])
+        self.assertEqual(copied, [URL + fragment, URL + '?view=json' + fragment, URL + '?view=text' + fragment])
 
     def test_copy_share_link_offers_the_link_in_russian_when_both_clipboard_methods_fail(self):
         self.page.evaluate('''Object.defineProperty(navigator, 'clipboard', {configurable: true, value: undefined});
@@ -1370,6 +1522,7 @@ class OptionalFieldsTests(unittest.TestCase):
         window.prompt = (message, text) => {window.testPromptMessage = message; window.testPromptText = text; return null;};''')
         self.page.locator('#language').select_option('ru')
         self.page.locator('#copyMenu > summary').click()
+        self.page.locator('#copyMore').click()
         self.assertEqual(self.page.locator('#copyAgentLink').inner_text(), 'Копировать ссылку JSON')
         self.page.locator('#copyAgentLink').click()
         self.page.wait_for_function('window.testPromptText !== undefined')
@@ -1381,6 +1534,47 @@ class OptionalFieldsTests(unittest.TestCase):
         self.copy_action('copyAgentLink')
         expect(self.page.locator('#actionStatus')).to_have_text(
             'Ссылка JSON скопирована. В ней есть введённые тобой данные, поэтому делись ею только с теми, кому доверяешь.')
+
+    def test_copy_text_link_copies_the_current_share_link_with_the_text_view_without_checking_the_draft(self):
+        self.page.evaluate('''Object.defineProperty(navigator, 'clipboard', {
+          configurable: true, value: {writeText: async text => {window.testCopied = text;}}
+        });''')
+        self.page.locator('#body').fill('Manual draft')
+        self.page.locator('#date').fill('')
+        self.copy_action('copyTextLink')
+        self.page.wait_for_function('window.testCopied !== undefined')
+        copied = self.page.evaluate('window.testCopied')
+        self.assertEqual(copied, self.agent_link(self.page.evaluate('location.href'), 'text'))
+        self.assertEqual(self.decode_link(copied)['state']['edits']['body'], 'Manual draft')
+        self.assertEqual(self.page.locator('#actionStatus').inner_text(),
+                         'Text link copied. It contains the data you entered, so share it only with people you trust.')
+        self.assertEqual(self.page.locator('#copyTextLink').text_content(), 'Copy text link')
+        self.assertEqual(self.page.locator('#error').inner_text(), '')
+        text = self.machine_view(self.new_page(), copied)
+        self.assertEqual(text, '\n'.join([
+            'Problems:', '- Required field “date” is empty.',
+            'To: ' + self.page.locator('#emailSupport').input_value(), 'Subject: ' + self.page.locator('#subject').input_value(), '',
+            'Manual draft',
+        ]))
+
+    def test_copy_text_link_offers_the_link_in_russian_when_both_clipboard_methods_fail(self):
+        self.page.evaluate('''Object.defineProperty(navigator, 'clipboard', {configurable: true, value: undefined});
+        document.execCommand = () => false;
+        window.prompt = (message, text) => {window.testPromptMessage = message; window.testPromptText = text; return null;};''')
+        self.page.locator('#language').select_option('ru')
+        self.page.locator('#copyMenu > summary').click()
+        self.page.locator('#copyMore').click()
+        self.assertEqual(self.page.locator('#copyTextLink').inner_text(), 'Копировать ссылку на текст')
+        self.page.locator('#copyTextLink').click()
+        self.page.wait_for_function('window.testPromptText !== undefined')
+        self.assertEqual(self.page.evaluate('window.testPromptText'), self.agent_link(self.page.evaluate('location.href'), 'text'))
+        self.assertEqual(self.page.evaluate('window.testPromptMessage'), 'Скопируй ссылку с помощью Ctrl/Cmd+C:')
+        self.assertEqual(self.page.locator('#actionStatus').inner_text(),
+                         'Автоматическое копирование недоступно. Скопируй ссылку из диалога.')
+        self.page.evaluate("Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async () => {}}})")
+        self.copy_action('copyTextLink')
+        expect(self.page.locator('#actionStatus')).to_have_text(
+            'Ссылка на текст скопирована. В ней есть введённые тобой данные, поэтому делись ею только с теми, кому доверяешь.')
 
     def test_an_unknown_view_opens_the_form(self):
         page = self.new_page()
