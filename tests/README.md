@@ -9,8 +9,10 @@ node --test
 This runs the template rendering, field visibility, required field detection,
 and default value syntax/validation tests using the
 vendored Handlebars library, and the share link module tests
-(`share-link.test.mjs`: fingerprints, name placeholders, compressed and
-uncompressed encoding, versions, damaged and partially valid links), without
+(`share-link.test.mjs`: fingerprints, name placeholders (whole words only),
+compressed and uncompressed encoding, versions, damaged and partially valid links
+(a name field is dropped silently), how an opened template is applied, and the
+notice texts), without
 installing npm dependencies.
 
 Browser checks use Python 3 and Playwright. Install Playwright in a virtual
@@ -35,7 +37,8 @@ fallbacks), hidden values, manual
 drafts, time field layout, and the Russian mobile form. It also checks share
 links: copying the link (including the manual fallback), the draft kept in the
 address bar without new history entries and restored on reload, opening a link
-in a fresh or a saved browser without changing its storage, built-in template
-markers, damaged links and unknown issue types, and links without compression
-support. Template syntax is documented in
+in a fresh or a saved browser without changing its storage, the sender's name in
+field values, built-in template markers, damaged links (an unreadable link stays in
+the address until the first edit), links pasted into an open tab, unknown issue
+types, and links without compression support. Template syntax is documented in
 [template-fields.md](../docs/template-fields.md). It generates no email and sends nothing.

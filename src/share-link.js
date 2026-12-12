@@ -13,23 +13,30 @@
     return (hash >>> 0).toString(16).padStart(8, '0');
   }
 
-  // The sender's name never travels: before encoding, every occurrence of the trimmed name
-  // becomes {{name}}. An empty or whitespace-only name leaves the text unchanged.
-  function replaceName(text, name) {
+  // Calls replace with the trimmed name; an empty or whitespace-only name leaves the text unchanged.
+  function withName(text, name, replace) {
     const trimmed = name.trim();
-    return trimmed ? text.split(trimmed).join('{{name}}') : text;
+    return trimmed ? replace(trimmed) : text;
+  }
+
+  // The sender's name never travels: before encoding, every whole-word occurrence of the trimmed name
+  // becomes {{name}}; a letter or digit (any script) next to it means it is part of another word.
+  function replaceName(text, name) {
+    return withName(text, name, trimmed => {
+      const escaped = trimmed.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+      return text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'gu'), '{{name}}');
+    });
   }
 
   // The receiver's own trimmed name fills every {{name}} placeholder of an opened link.
   // Without a name the placeholder stays visible, so the receiver sees what is missing.
   function fillName(text, name) {
-    const trimmed = name.trim();
-    return trimmed ? text.split('{{name}}').join(trimmed) : text;
+    return withName(text, name, trimmed => text.split('{{name}}').join(trimmed));
   }
 
   // Runs bytes through a CompressionStream or DecompressionStream and collects the output.
   // Rejects when the stream fails, e.g. on cut or corrupt deflate data.
-  async function transform(Stream, bytes) {
+  async function runStream(Stream, bytes) {
     const stream = new Stream('deflate');
     const writer = stream.writable.getWriter();
     // Write and read concurrently; a failure surfaces through the reader, so these are muted.
@@ -69,7 +76,7 @@
   async function encode(state) {
     const json = new root.TextEncoder().encode(JSON.stringify(state));
     if (!root.CompressionStream) return `v1u.${toBase64Url(json)}`;
-    return `v1.${toBase64Url(await transform(root.CompressionStream, json))}`;
+    return `v1.${toBase64Url(await runStream(root.CompressionStream, json))}`;
   }
 
   // The decode result for a link that opens nothing: an empty state and its one problem.
@@ -78,10 +85,10 @@
   const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value);
   const isString = value => typeof value === 'string';
 
-  // Checks one field entry. Keys are standard or custom field names; the name never travels.
-  // Values follow the field formats of templating.js (date, start and end as the page's inputs hold them).
+  // Checks one field entry. Keys are standard or custom field names (the fields checker drops the name
+  // before this check). Values follow the field formats of templating.js (date, start and end as the page's inputs hold them).
   function validField(key, value) {
-    if (key === 'name' || !/^[A-Za-z][A-Za-z0-9_]*$/.test(key) || !isString(value)) return false;
+    if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(key) || !isString(value)) return false;
     return root.FlexTemplating.validDefault(key, value);
   }
 
@@ -98,10 +105,12 @@
       return undefined;
     },
     // Field values by key; each entry is checked on its own so one bad value drops only itself.
+    // A name entry is dropped silently: the sender's name never travels.
     fields(value, problems) {
       if (!isObject(value)) return undefined;
       const fields = {};
       for (const [key, entry] of Object.entries(value)) {
+        if (key === 'name') continue;
         if (!validField(key, entry)) problems.push({part: 'field', key});
         else fields[key] = entry;
       }
@@ -127,6 +136,23 @@
     },
   };
 
+  // English source texts of what the page tells about an opened link, for the page to translate: a link that
+  // opens nothing by its problem part, the template notes by the ids openTemplate returns, how a part that
+  // could not be restored is named (keyed like checkers), and the name of one field, with {key} for its key.
+  const texts = {
+    unreadable: {
+      link: 'This link is damaged or incomplete and could not be opened.',
+      version: 'This link was made by an unknown version of the page and could not be opened.',
+      compression: 'This browser cannot decompress this link, so it could not be opened.',
+    },
+    notes: {
+      templateUpdated: 'The template was updated after this link was made. The email may differ from what the sender saw.',
+      typeRemoved: 'The issue type from this link no longer exists. Its template opened as Custom.',
+    },
+    parts: {template: 'template', fields: 'field values', edits: 'manual edits', recipients: 'recipients', email: 'generated email'},
+    field: 'field “{key}”',
+  };
+
   // Reads a fragment back into {state, problems}. Never throws: a link that cannot be read at
   // all yields an empty state with one problem of part 'link', 'version' or 'compression'.
   async function decode(fragment) {
@@ -139,7 +165,7 @@
     if (!raw) return rejected({part: 'link'});
     let state;
     try {
-      const bytes = uncompressed ? raw : await transform(root.DecompressionStream, raw);
+      const bytes = uncompressed ? raw : await runStream(root.DecompressionStream, raw);
       state = JSON.parse(new root.TextDecoder('utf-8', {fatal: true}).decode(bytes));
     } catch {
       return rejected({part: 'link'});
@@ -155,5 +181,27 @@
     return {state: result, problems};
   }
 
-  root.FlexShareLink = {fingerprint, replaceName, fillName, encode, decode};
+  // Decides how the page opens a decoded template, given the built-in templates by key and the syntax check
+  // (FlexTemplating.check by default). Returns plain data: the key to select, the template that overrides it
+  // on this page only, and a note id when the page should tell something ('templateUpdated': the built-in
+  // text changed since the link was made; 'typeRemoved': the text of a type that no longer exists opened
+  // as the custom type). Text that fails the check, or a built-in marker of a type that no longer exists,
+  // is not restored: the result holds a template problem, and the key only when the type exists.
+  function openTemplate(template, builtins, check = root.FlexTemplating.check) {
+    const known = Object.hasOwn(builtins, template.key);
+    if (template.builtin ? !known : check(template.subject, template.body)) {
+      return known ? {key: template.key, problem: {part: 'template'}} : {problem: {part: 'template'}};
+    }
+    if (!template.builtin) {
+      const opened = {key: known ? template.key : 'custom', template: {subject: template.subject, body: template.body}};
+      if (!known) opened.note = 'typeRemoved';
+      return opened;
+    }
+    const builtin = builtins[template.key];
+    const opened = {key: template.key, template: {subject: builtin.subject, body: builtin.body}};
+    if (template.builtin !== fingerprint(builtin.subject, builtin.body)) opened.note = 'templateUpdated';
+    return opened;
+  }
+
+  root.FlexShareLink = {fingerprint, replaceName, fillName, encode, decode, openTemplate, texts};
 })(window);

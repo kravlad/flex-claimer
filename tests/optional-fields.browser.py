@@ -886,6 +886,21 @@ class OptionalFieldsTests(unittest.TestCase):
         saved.locator('[data-key="custom"]').press('Enter')
         self.assertEqual(saved.locator('#templateSubject').input_value(), 'Saved subject')
 
+    def test_the_senders_name_in_field_values_travels_as_a_placeholder_and_opens_as_the_recipients_name(self):
+        self.apply_template('Note {{weekday}}', '{{details}} {{name}}')
+        self.page.locator('#name').fill('Sender Person')
+        self.page.locator('#name').blur()
+        self.page.locator('#details').fill('Ask Sender Person')
+        self.custom_field('weekday').fill('Sender Person day')
+        decoded = self.address_link(self.page, lambda decoded: 'weekday' in decoded['state'].get('fields', {}))
+        self.assertNotIn('Sender Person', json.dumps(decoded['state'], ensure_ascii=False))
+        self.assertEqual(decoded['state']['fields'], {'date': '2026-10-01', 'details': 'Ask {{name}}', 'weekday': '{{name}} day'})
+
+        saved = self.new_page({'name': 'Receiver Person'})
+        self.open_link(saved, self.page.evaluate('location.href'))
+        expect(saved.locator('#details')).to_have_value('Ask Receiver Person')
+        self.assertEqual(saved.locator('#customFields input[data-field-key="weekday"]').input_value(), 'Receiver Person day')
+
     def make_link(self, state):
         """Encodes a share link state with the page's own module."""
         return URL + '#' + self.page.evaluate('state => FlexShareLink.encode(state)', state)
@@ -935,6 +950,30 @@ class OptionalFieldsTests(unittest.TestCase):
         expect(notice).to_have_text('This link is damaged or incomplete and could not be opened.')
         self.open_link(page, URL + '#v2.abc')
         expect(notice).to_have_text('This link was made by an unknown version of the page and could not be opened.')
+
+    def test_a_share_link_pasted_into_an_open_tab_opens_its_draft(self):
+        self.page.locator('#body').fill('Old draft')
+        link = self.make_link({'edits': {'subject': 'Linked subject', 'body': 'Linked body'}})
+        self.page.evaluate('link => { location.hash = new URL(link).hash; }', link)
+        expect(self.page.locator('#body')).to_have_value('Linked body')
+        self.assertEqual(self.page.locator('#subject').input_value(), 'Linked subject')
+        self.assertEqual(self.page.locator('#draftBadge').inner_text(), 'Edited by you')
+
+    def test_a_link_that_cannot_be_read_stays_in_the_address_until_the_first_edit(self):
+        page = self.new_page()
+        for link in [URL + '#v2.abc', URL + '#v1.damaged']:
+            with self.subTest(link=link):
+                self.open_link(page, link)
+                expect(page.locator('#linkNotice')).to_be_visible()
+                page.wait_for_timeout(300)
+                self.assertEqual(page.evaluate('location.href'), link)
+                page.reload()
+                expect(page.locator('#linkNotice')).to_be_visible()
+                page.wait_for_timeout(300)
+                self.assertEqual(page.evaluate('location.href'), link)
+        page.locator('#body').fill('Manual draft')
+        decoded = self.address_link(page, lambda decoded: 'edits' in decoded['state'])
+        self.assertEqual(decoded['state']['edits']['body'], 'Manual draft')
 
     def test_a_template_of_an_unknown_issue_type_opens_as_custom_and_its_marker_is_not_restored(self):
         page = self.new_page()

@@ -61,6 +61,16 @@ test('replaceName leaves text that does not contain the name unchanged', () => {
   assert.equal(shareLink.replaceName('Hello support.', 'Ann Lee'), 'Hello support.');
 });
 
+test('replaceName replaces the name only as a whole word, not inside other words', () => {
+  assert.equal(shareLink.replaceName('Al, Also Hal Al2 _Al Al. Alé Al', 'Al'), '{{name}}, Also Hal Al2 _{{name}} {{name}}. Alé {{name}}');
+  assert.equal(shareLink.replaceName('{{date}}Al{{station}}', 'Al'), '{{date}}{{name}}{{station}}');
+  assert.equal(shareLink.replaceName('Иван, Иванов', 'Иван'), '{{name}}, Иванов');
+});
+
+test('replaceName matches a name with RegExp characters literally', () => {
+  assert.equal(shareLink.replaceName('Hi A.B (x), AxB', 'A.B (x)'), 'Hi {{name}}, AxB');
+});
+
 test('fillName puts the trimmed name into every name placeholder', () => {
   assert.equal(shareLink.fillName('Hi, {{name}}. {{name}} here.', ' Ann Lee '), 'Hi, Ann Lee. Ann Lee here.');
 });
@@ -258,8 +268,12 @@ test('empty date, start and end fields open as empty', async () => {
   assert.deepEqual(await decodeWith('fields', fields), {state: {...validState, fields}, problems: []});
 });
 
-test('a field whose key is not a field name, or is the name, is dropped with a field problem while the other fields open', async () => {
-  for (const key of ['name', '1st', '_hidden', 'route-id', 'route id', '', 'день']) await assertFieldDropped(key, 'value');
+test('a field whose key is not a field name is dropped with a field problem while the other fields open', async () => {
+  for (const key of ['1st', '_hidden', 'route-id', 'route id', '', 'день']) await assertFieldDropped(key, 'value');
+});
+
+test('a name entry in the fields is dropped silently while the other fields open', async () => {
+  assert.deepEqual(await decodeWith('fields', {...validState.fields, name: 'Ann Lee'}), {state: validState, problems: []});
 });
 
 test('a field whose value is not text is dropped with a field problem while the other fields open', async () => {
@@ -278,5 +292,57 @@ test('several invalid parts and field entries are all reported while the valid o
   assert.deepEqual(plain(await shareLink.decode(await shareLink.encode(state))), {
     state: {fields, edits: validState.edits, recipients: validState.recipients},
     problems: [{part: 'template'}, {part: 'field', key: 'date'}, {part: 'field', key: 'end'}, {part: 'email'}],
+  });
+});
+
+const builtins = {late: {subject: 'Late {{date}}', body: 'Hi', label: 'Late'}, custom: {subject: 'Custom', body: 'Body', label: 'Custom'}};
+const lateMarker = {key: 'late', builtin: shareLink.fingerprint('Late {{date}}', 'Hi')};
+
+test('openTemplate opens a built-in marker of a known type as the current built-in template', () => {
+  assert.deepEqual(plain(shareLink.openTemplate(lateMarker, builtins)), {key: 'late', template: {subject: 'Late {{date}}', body: 'Hi'}});
+});
+
+test('openTemplate notes that a built-in template changed when the marker fingerprint differs', () => {
+  assert.deepEqual(plain(shareLink.openTemplate({key: 'late', builtin: '00000000'}, builtins)),
+    {key: 'late', template: {subject: 'Late {{date}}', body: 'Hi'}, note: 'templateUpdated'});
+});
+
+test('openTemplate opens valid template text of a known type for that type', () => {
+  assert.deepEqual(plain(shareLink.openTemplate({key: 'late', subject: 'Mine {{station}}', body: 'Text'}, builtins)),
+    {key: 'late', template: {subject: 'Mine {{station}}', body: 'Text'}});
+});
+
+test('openTemplate opens valid template text of a type that no longer exists as the custom type with a note', () => {
+  assert.deepEqual(plain(shareLink.openTemplate({key: 'removedType', subject: 'Old {{station}}', body: 'Old'}, builtins)),
+    {key: 'custom', template: {subject: 'Old {{station}}', body: 'Old'}, note: 'typeRemoved'});
+});
+
+test('openTemplate reports invalid template text as a template problem and still selects a known type', () => {
+  assert.deepEqual(plain(shareLink.openTemplate({key: 'late', subject: 'Broken {{#if station}}', body: 'Body'}, builtins)),
+    {key: 'late', problem: {part: 'template'}});
+  const rejectAll = () => ({message: 'Template error: ', detail: 'test'});
+  assert.deepEqual(plain(shareLink.openTemplate({key: 'late', subject: 'Fine', body: 'Fine'}, builtins, rejectAll)),
+    {key: 'late', problem: {part: 'template'}});
+});
+
+test('openTemplate reports invalid text or a built-in marker of a type that no longer exists as a template problem without a key', () => {
+  assert.deepEqual(plain(shareLink.openTemplate({key: 'removedType', subject: 'Broken {{#if station}}', body: 'Body'}, builtins)),
+    {problem: {part: 'template'}});
+  assert.deepEqual(plain(shareLink.openTemplate({key: 'removedType', builtin: '0123abcd'}, builtins)), {problem: {part: 'template'}});
+});
+
+test('texts holds the English notices for unreadable links and template notes, and the names of link parts', () => {
+  assert.deepEqual(plain(shareLink.texts), {
+    unreadable: {
+      link: 'This link is damaged or incomplete and could not be opened.',
+      version: 'This link was made by an unknown version of the page and could not be opened.',
+      compression: 'This browser cannot decompress this link, so it could not be opened.',
+    },
+    notes: {
+      templateUpdated: 'The template was updated after this link was made. The email may differ from what the sender saw.',
+      typeRemoved: 'The issue type from this link no longer exists. Its template opened as Custom.',
+    },
+    parts: {template: 'template', fields: 'field values', edits: 'manual edits', recipients: 'recipients', email: 'generated email'},
+    field: 'field “{key}”',
   });
 });

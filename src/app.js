@@ -237,13 +237,14 @@
     setUiText('actionStatus','Your mail app was requested to open. If no draft appeared, use Copy text.');
   });
   // The state a share link carries (see share-link.js). A built-in template travels as a fingerprint,
-  // only touched fields travel, and the sender's name is replaced with {{name}}; the name and language never travel.
+  // only touched fields travel, and the sender's name is replaced with {{name}} in field values, edits and the email;
+  // the name and language never travel.
   function shareState(){
     const key=$('type').value,active=activeTemplate(),builtin=defaults[key];
     const template=active.subject===builtin.subject&&active.body===builtin.body?{key,builtin:FlexShareLink.fingerprint(builtin.subject,builtin.body)}:{key,subject:active.subject,body:active.body};
-    const fields={};
-    for(const field of editedFields)if(field!=='name')fields[field]=fieldInputs.get(field).value;
     const withoutName=text=>FlexShareLink.replaceName(text,$('name').value);
+    const fields={};
+    for(const field of editedFields)if(field!=='name')fields[field]=withoutName(fieldInputs.get(field).value);
     const subject=withoutName($('subject').value),body=withoutName($('body').value);
     const state={template,fields};
     if(edited)state.edits={subject,body};
@@ -254,7 +255,7 @@
   let shareSequence=0,linkOpened=false;
   // Puts the current draft into the address fragment without adding a history entry. Encoding is async, so
   // only the newest call writes: an older, slower encode never replaces a newer link. Nothing is written
-  // before the link the page was opened with has been applied, so loading never overwrites it.
+  // before the link the page was opened with has been processed, so loading never overwrites it.
   async function writeShareLink(){
     if(!linkOpened)return;
     const sequence=++shareSequence,fragment=await FlexShareLink.encode(shareState());
@@ -263,56 +264,46 @@
   // Any user edit may change the draft (fields, type, subject and body, recipients), so every input and change
   // event rewrites the link; the edit's own handlers have run by the time the event bubbles to the document.
   for(const type of ['input','change'])document.addEventListener(type,writeShareLink);
+  // A link pasted into an open tab changes only the fragment, so the page reloads to open it from scratch;
+  // the page's own writes use history.replaceState, which never fires hashchange.
+  window.addEventListener('hashchange',()=>location.reload());
   // What the page tells about the opened share link, one line each; functions, so they read in the current language.
   const linkMessages=[];
-  // A link that opens nothing, by the problem share-link.js reports for it.
-  const unreadableLinks={
-    link:'This link is damaged or incomplete and could not be opened.',
-    version:'This link was made by an unknown version of the page and could not be opened.',
-    compression:'This browser cannot decompress this link, so it could not be opened.'
-  };
-  // How the notice names a part of a link that could not be restored.
-  const partNames={template:'template',fields:'field values',edits:'manual edits',recipients:'recipients',email:'generated email'};
-  const problemName=({part,key})=>part==='field'?t('field “{key}”').replace('{key}',key):t(partNames[part]);
+  // The notices' English texts live in share-link.js, next to the checks that report them; the page only translates them.
+  const linkTexts=FlexShareLink.texts;
+  const problemName=({part,key})=>part==='field'?t(linkTexts.field).replace('{key}',key):t(linkTexts.parts[part]);
   function showLinkNotice(){
     $('linkNotice').replaceChildren(...linkMessages.map(message=>{const line=document.createElement('div');line.textContent=message();return line;}));
     $('linkNotice').hidden=!linkMessages.length;
   }
   // Opens the draft in the address fragment on this page only: nothing from a link is saved, so the
-  // recipient's stored templates, name, custom address and language stay as they were.
+  // recipient's stored templates, name, custom address and language stay as they were. Resolves to whether
+  // the draft was applied; a link that cannot be read at all is not, and stays in the address.
   async function openShareLink(){
     const fragment=location.hash.slice(1);
-    if(!fragment)return;
+    if(!fragment)return true;
     const {state:{template,fields={},edits,recipients},problems}=await FlexShareLink.decode(fragment);
-    const unreadable=unreadableLinks[problems[0]?.part];
-    if(unreadable){linkMessages.push(()=>t(unreadable));showLinkNotice();return;}
-    const known=template&&Object.hasOwn(defaults,template.key);
-    const selectType=key=>{$('type').value=key;typeMenu.sync();};
-    if(known&&template.builtin){
-      // A built-in marker opens the current built-in text, even over the recipient's saved version.
-      const builtin=defaults[template.key];
-      linkTemplates[template.key]=builtin;selectType(template.key);
-      if(template.builtin!==FlexShareLink.fingerprint(builtin.subject,builtin.body))linkMessages.push(()=>t('The template was updated after this link was made. The email may differ from what the sender saw.'));
-    }else if(template&&!template.builtin&&!FlexTemplating.check(template.subject,template.body)){
-      // The text of a type that no longer exists still opens, as the custom template.
-      const key=known?template.key:'custom';
-      linkTemplates[key]={subject:template.subject,body:template.body};selectType(key);
-      if(!known)linkMessages.push(()=>t('The issue type from this link no longer exists. Its template opened as Custom.'));
-    }else if(template){
-      // Invalid text, or a built-in marker of a type that no longer exists: the template is not restored.
-      // A known type still opens, with the recipient's usual template for it.
-      problems.unshift({part:'template'});
-      if(known)selectType(template.key);
+    const unreadable=linkTexts.unreadable[problems[0]?.part];
+    if(unreadable){linkMessages.push(()=>t(unreadable));showLinkNotice();return false;}
+    if(template){
+      // A built-in marker opens the current built-in text, even over the recipient's saved version; the text of a
+      // type that no longer exists opens as the custom template; a template that is not restored leaves a known
+      // type with the recipient's usual template for it.
+      const opened=FlexShareLink.openTemplate(template,defaults);
+      if(opened.template)linkTemplates[opened.key]=opened.template;
+      if(opened.key){$('type').value=opened.key;typeMenu.sync();}
+      if(opened.note)linkMessages.push(()=>t(linkTexts.notes[opened.note]));
+      if(opened.problem)problems.unshift(opened.problem);
     }
+    // The recipient's saved name fills {{name}}; without one the placeholder stays, showing what is missing.
+    const name=preferences.name||'';
     // Restored fields count as touched, so the template's defaults do not replace them; a custom field gets
     // its input even when the template hides it, to keep the sender's hidden values.
     for(const [key,value] of Object.entries(fields)){
       if(!fieldInputs.has(key))addCustomField(key);
-      editedFields.add(key);fieldInputs.get(key).value=value;
+      editedFields.add(key);fieldInputs.get(key).value=FlexShareLink.fillName(value,name);
     }
     loadEditor();render();
-    // The recipient's saved name fills {{name}}; without one the placeholder stays, showing what is missing.
-    const name=preferences.name||'';
     if(edits){$('subject').value=FlexShareLink.fillName(edits.subject,name);$('body').value=FlexShareLink.fillName(edits.body,name);edited=true;setUiText('draftBadge','Edited by you');}
     if(recipients){
       $('sendSupport').checked=recipients.support;$('sendJeff').checked=recipients.jeff;$('sendCustom').checked=recipients.custom;
@@ -320,6 +311,7 @@
     }
     if(problems.length)linkMessages.push(()=>t('Some parts of this link could not be restored: ')+problems.map(problemName).join(', '));
     showLinkNotice();
+    return true;
   }
   const copyMenu=$('copyMenu'),copyToggle=copyMenu.querySelector('summary');
   document.addEventListener('click',event=>{if(!copyMenu.contains(event.target))copyMenu.open=false;});
@@ -367,7 +359,7 @@
   // a share link may carry unfinished work.
   async function copyShareLink(){
     copyMenu.open=false;copyToggle.focus();
-    await opening;await writeShareLink();
+    await shareLinkOpening;await writeShareLink();
     const url=location.href;
     if(await writeClipboard(url)){setUiText('actionStatus','Share link copied. It contains the data you entered, so share it only with people you trust.');return;}
     window.prompt(t('Copy this link using Ctrl/Cmd+C:'),url);
@@ -376,5 +368,7 @@
   $('copyShareLink').addEventListener('click',copyShareLink);
   $('blockForm').addEventListener('submit',event=>{event.preventDefault();$('createEmail').click();});
   applyLanguage();updateRecipientHint();loadEditor();render();
-  const opening=openShareLink().then(()=>{linkOpened=true;return writeShareLink();});
+  // Once the link is processed, user edits write the draft; only an applied draft replaces the link at once,
+  // so an unreadable link stays in the address (and shows its notice on reload) until the first edit.
+  const shareLinkOpening=openShareLink().then(applied=>{linkOpened=true;if(applied)return writeShareLink();});
 })();
