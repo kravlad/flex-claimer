@@ -374,12 +374,13 @@
     });
   }
   $('share').addEventListener('click',shareEmailBody);
-  // The links the copy menu puts on the clipboard, by kind: the view the link opens (none: the form; json, text: the machine
-  // view of an agent link as JSON or plain text) and the status the page then shows (texts in share-link.js, checked for translations).
+  // The links the copy menu puts on the clipboard, by kind: the id of the menu item that copies it, the view the link
+  // opens (none: the form; json, text: the machine view of an agent link as JSON or plain text) and the status the page
+  // then shows (texts in share-link.js, checked for translations).
   const copiedLinks={
-    share:{status:linkTexts.copied.share},
-    agent:{view:'json',status:linkTexts.copied.agent},
-    text:{view:'text',status:linkTexts.copied.text},
+    share:{button:'copyShareLink',status:linkTexts.copied.share},
+    agent:{button:'copyAgentLink',view:'json',status:linkTexts.copied.agent},
+    text:{button:'copyTextLink',view:'text',status:linkTexts.copied.text},
   };
   // Copies the page address with the current draft as a link of the given kind of copiedLinks.
   // Unlike the email copies it does not check the draft: a share link may carry unfinished work.
@@ -394,9 +395,7 @@
     window.prompt(t('Copy this link using Ctrl/Cmd+C:'),url.href);
     setUiText('actionStatus','Automatic copying is unavailable. Copy the link from the dialog.');
   }
-  $('copyShareLink').addEventListener('click',()=>copyShareLink('share'));
-  $('copyAgentLink').addEventListener('click',()=>copyShareLink('agent'));
-  $('copyTextLink').addEventListener('click',()=>copyShareLink('text'));
+  for(const [kind,{button}] of Object.entries(copiedLinks))$(button).addEventListener('click',()=>copyShareLink(kind));
   $('blockForm').addEventListener('submit',event=>{event.preventDefault();$('createEmail').click();});
   applyLanguage();updateRecipientHint();loadEditor();render();
   // Once the link is processed, user edits write the draft; only an applied draft replaces the link at once,

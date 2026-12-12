@@ -84,14 +84,17 @@ class OptionalFieldsTests(unittest.TestCase):
     # Copy menu items that sit under More instead of on the top level of the menu.
     COPY_MORE_ITEMS = ('copyOneLine', 'copyJson', 'copyAgentLink', 'copyTextLink')
 
-    def copy_action(self, action):
-        """Open the Copy menu, expand More when the given action button (an element id) sits under it, and select it."""
-        toggle = self.page.locator('#copyMenu > summary')
+    def copy_action(self, action, page=None):
+        """Open the Copy menu, expand More when the given action button (an element id) sits under it, and select it.
+
+        Works on the test's own page unless another page is given."""
+        page = page or self.page
+        toggle = page.locator('#copyMenu > summary')
         self.assertEqual(toggle.count(), 1)
         toggle.click()
         if action in self.COPY_MORE_ITEMS:
-            self.page.locator('#copyMore').click()
-        self.page.locator(f'#{action}').click()
+            page.locator('#copyMore').click()
+        page.locator(f'#{action}').click()
 
     def load_with_share(self, share='resolve', platform='Linux x86_64'):
         """Reload the page with a stub navigator.share (None removes it) and the given navigator.platform."""
@@ -936,7 +939,7 @@ class OptionalFieldsTests(unittest.TestCase):
 
     def visible_copy_items(self):
         """Texts of the visible items of the open Copy menu, in the order they appear."""
-        return self.page.locator('.copy-options button:visible').all_inner_texts()
+        return self.page.locator('#copyMenu button:visible').all_inner_texts()
 
     def test_copy_menu_lists_text_and_share_link_then_more_which_holds_the_other_copies(self):
         self.page.locator('#copyMenu > summary').click()
@@ -975,10 +978,12 @@ class OptionalFieldsTests(unittest.TestCase):
         expect(more).to_have_attribute('aria-expanded', 'false')
         self.assertFalse(items.is_visible())
 
-    def test_hovering_over_more_does_not_expand_it(self):
+    def test_hovering_over_more_changes_nothing(self):
         self.page.locator('#copyMenu > summary').click()
         more = self.page.locator('#copyMore')
+        resting = more.screenshot()
         more.hover()
+        self.assertEqual(more.screenshot(), resting)
         expect(more).to_have_attribute('aria-expanded', 'false')
         self.assertFalse(self.page.locator('#copyJson').is_visible())
 
@@ -1084,10 +1089,7 @@ class OptionalFieldsTests(unittest.TestCase):
         copied = []
         for action in ['copyShareLink', 'copyAgentLink', 'copyTextLink']:
             page.evaluate('window.testCopied = undefined')
-            page.locator('#copyMenu > summary').click()
-            if action in self.COPY_MORE_ITEMS:
-                page.locator('#copyMore').click()
-            page.locator(f'#{action}').click()
+            self.copy_action(action, page)
             page.wait_for_function('window.testCopied !== undefined')
             copied.append(page.evaluate('window.testCopied'))
         fragment = page.evaluate('location.hash')
@@ -1499,82 +1501,62 @@ class OptionalFieldsTests(unittest.TestCase):
         output = json.loads(self.machine_view(self.new_page({'name': 'Receiver Person'}), agent))
         self.assertEqual((output['body'], output['complete'], output['problems']), ('Hello.\n\nReceiver Person', True, []))
 
-    def test_copy_agent_link_copies_the_current_share_link_with_the_json_view_without_checking_the_draft(self):
+    def test_copy_json_and_text_links_copy_the_current_share_link_with_their_view_without_checking_the_draft(self):
         self.page.evaluate('''Object.defineProperty(navigator, 'clipboard', {
           configurable: true, value: {writeText: async text => {window.testCopied = text;}}
         });''')
         self.page.locator('#body').fill('Manual draft')
         self.page.locator('#date').fill('')
-        self.copy_action('copyAgentLink')
-        self.page.wait_for_function('window.testCopied !== undefined')
-        copied = self.page.evaluate('window.testCopied')
-        self.assertEqual(copied, self.agent_link(self.page.evaluate('location.href')))
-        self.assertEqual(self.decode_link(copied)['state']['edits']['body'], 'Manual draft')
-        self.assertEqual(self.page.locator('#actionStatus').inner_text(),
-                         'JSON link copied. It contains the data you entered, so share it only with people you trust.')
-        self.assertEqual(self.page.locator('#copyAgentLink').text_content(), 'Copy JSON link')
-        self.assertEqual(self.page.locator('#error').inner_text(), '')
-        self.assertEqual(json.loads(self.machine_view(self.new_page(), copied))['body'], 'Manual draft')
-
-    def test_copy_json_link_offers_the_link_in_russian_when_both_clipboard_methods_fail(self):
-        self.page.evaluate('''Object.defineProperty(navigator, 'clipboard', {configurable: true, value: undefined});
-        document.execCommand = () => false;
-        window.prompt = (message, text) => {window.testPromptMessage = message; window.testPromptText = text; return null;};''')
-        self.page.locator('#language').select_option('ru')
-        self.page.locator('#copyMenu > summary').click()
-        self.page.locator('#copyMore').click()
-        self.assertEqual(self.page.locator('#copyAgentLink').inner_text(), 'Копировать ссылку JSON')
-        self.page.locator('#copyAgentLink').click()
-        self.page.wait_for_function('window.testPromptText !== undefined')
-        self.assertEqual(self.page.evaluate('window.testPromptText'), self.agent_link(self.page.evaluate('location.href')))
-        self.assertEqual(self.page.evaluate('window.testPromptMessage'), 'Скопируй ссылку с помощью Ctrl/Cmd+C:')
-        self.assertEqual(self.page.locator('#actionStatus').inner_text(),
-                         'Автоматическое копирование недоступно. Скопируй ссылку из диалога.')
-        self.page.evaluate("Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async () => {}}})")
-        self.copy_action('copyAgentLink')
-        expect(self.page.locator('#actionStatus')).to_have_text(
-            'Ссылка JSON скопирована. В ней есть введённые тобой данные, поэтому делись ею только с теми, кому доверяешь.')
-
-    def test_copy_text_link_copies_the_current_share_link_with_the_text_view_without_checking_the_draft(self):
-        self.page.evaluate('''Object.defineProperty(navigator, 'clipboard', {
-          configurable: true, value: {writeText: async text => {window.testCopied = text;}}
-        });''')
-        self.page.locator('#body').fill('Manual draft')
-        self.page.locator('#date').fill('')
-        self.copy_action('copyTextLink')
-        self.page.wait_for_function('window.testCopied !== undefined')
-        copied = self.page.evaluate('window.testCopied')
-        self.assertEqual(copied, self.agent_link(self.page.evaluate('location.href'), 'text'))
-        self.assertEqual(self.decode_link(copied)['state']['edits']['body'], 'Manual draft')
-        self.assertEqual(self.page.locator('#actionStatus').inner_text(),
-                         'Text link copied. It contains the data you entered, so share it only with people you trust.')
-        self.assertEqual(self.page.locator('#copyTextLink').text_content(), 'Copy text link')
-        self.assertEqual(self.page.locator('#error').inner_text(), '')
-        text = self.machine_view(self.new_page(), copied)
-        self.assertEqual(text, '\n'.join([
+        text_view = '\n'.join([
             'Problems:', '- Required field “date” is empty.',
             'To: ' + self.page.locator('#emailSupport').input_value(), 'Subject: ' + self.page.locator('#subject').input_value(), '',
             'Manual draft',
-        ]))
+        ])
+        # Each kind: its menu item, the view its link opens, its label and status, and what its machine view shows.
+        for action, view, label, status, read_view, opened in [
+                ('copyAgentLink', 'json', 'Copy JSON link',
+                 'JSON link copied. It contains the data you entered, so share it only with people you trust.',
+                 lambda output: json.loads(output)['body'], 'Manual draft'),
+                ('copyTextLink', 'text', 'Copy text link',
+                 'Text link copied. It contains the data you entered, so share it only with people you trust.',
+                 lambda output: output, text_view)]:
+            with self.subTest(action=action):
+                self.page.evaluate('window.testCopied = undefined')
+                self.copy_action(action)
+                self.page.wait_for_function('window.testCopied !== undefined')
+                copied = self.page.evaluate('window.testCopied')
+                self.assertEqual(copied, self.agent_link(self.page.evaluate('location.href'), view))
+                self.assertEqual(self.decode_link(copied)['state']['edits']['body'], 'Manual draft')
+                self.assertEqual(self.page.locator('#actionStatus').inner_text(), status)
+                self.assertEqual(self.page.locator(f'#{action}').text_content(), label)
+                self.assertEqual(self.page.locator('#error').inner_text(), '')
+                self.assertEqual(read_view(self.machine_view(self.new_page(), copied)), opened)
 
-    def test_copy_text_link_offers_the_link_in_russian_when_both_clipboard_methods_fail(self):
-        self.page.evaluate('''Object.defineProperty(navigator, 'clipboard', {configurable: true, value: undefined});
-        document.execCommand = () => false;
-        window.prompt = (message, text) => {window.testPromptMessage = message; window.testPromptText = text; return null;};''')
+    def test_copy_json_and_text_links_offer_the_link_in_russian_when_both_clipboard_methods_fail(self):
         self.page.locator('#language').select_option('ru')
-        self.page.locator('#copyMenu > summary').click()
-        self.page.locator('#copyMore').click()
-        self.assertEqual(self.page.locator('#copyTextLink').inner_text(), 'Копировать ссылку на текст')
-        self.page.locator('#copyTextLink').click()
-        self.page.wait_for_function('window.testPromptText !== undefined')
-        self.assertEqual(self.page.evaluate('window.testPromptText'), self.agent_link(self.page.evaluate('location.href'), 'text'))
-        self.assertEqual(self.page.evaluate('window.testPromptMessage'), 'Скопируй ссылку с помощью Ctrl/Cmd+C:')
-        self.assertEqual(self.page.locator('#actionStatus').inner_text(),
-                         'Автоматическое копирование недоступно. Скопируй ссылку из диалога.')
-        self.page.evaluate("Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async () => {}}})")
-        self.copy_action('copyTextLink')
-        expect(self.page.locator('#actionStatus')).to_have_text(
-            'Ссылка на текст скопирована. В ней есть введённые тобой данные, поэтому делись ею только с теми, кому доверяешь.')
+        # Each kind: its menu item, the view its link opens, and its Russian label and status.
+        for action, view, label, status in [
+                ('copyAgentLink', 'json', 'Копировать ссылку JSON',
+                 'Ссылка JSON скопирована. В ней есть введённые тобой данные, поэтому делись ею только с теми, кому доверяешь.'),
+                ('copyTextLink', 'text', 'Копировать ссылку на текст',
+                 'Ссылка на текст скопирована. В ней есть введённые тобой данные, поэтому делись ею только с теми, кому доверяешь.')]:
+            with self.subTest(action=action):
+                self.page.evaluate('''Object.defineProperty(navigator, 'clipboard', {configurable: true, value: undefined});
+                document.execCommand = () => false;
+                window.testPromptText = undefined;
+                window.prompt = (message, text) => {window.testPromptMessage = message; window.testPromptText = text; return null;};''')
+                self.page.locator('#copyMenu > summary').click()
+                self.page.locator('#copyMore').click()
+                self.assertEqual(self.page.locator(f'#{action}').inner_text(), label)
+                self.page.locator(f'#{action}').click()
+                self.page.wait_for_function('window.testPromptText !== undefined')
+                self.assertEqual(self.page.evaluate('window.testPromptText'), self.agent_link(self.page.evaluate('location.href'), view))
+                self.assertEqual(self.page.evaluate('window.testPromptMessage'), 'Скопируй ссылку с помощью Ctrl/Cmd+C:')
+                self.assertEqual(self.page.locator('#actionStatus').inner_text(),
+                                 'Автоматическое копирование недоступно. Скопируй ссылку из диалога.')
+                self.page.evaluate("Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async () => {}}})")
+                self.copy_action(action)
+                expect(self.page.locator('#actionStatus')).to_have_text(status)
 
     def test_an_unknown_view_opens_the_form(self):
         page = self.new_page()
