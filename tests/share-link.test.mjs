@@ -1,0 +1,282 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import zlib from 'node:zlib';
+import {fileURLToPath} from 'node:url';
+import test from 'node:test';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+// Loads the module into its own realm with only the given web APIs, after the scripts the page loads
+// before it (the field formats come from templating.js).
+function load(apis) {
+  const context = vm.createContext({...apis});
+  context.window = context;
+  for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/share-link.js']) {
+    vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, {filename: file});
+  }
+  return context.FlexShareLink;
+}
+
+const {CompressionStream, DecompressionStream, TextEncoder, TextDecoder, btoa, atob} = globalThis;
+const shareLink = load({CompressionStream, DecompressionStream, TextEncoder, TextDecoder, btoa, atob});
+// A browser without compression streams.
+const plainLink = load({TextEncoder, TextDecoder, btoa, atob});
+
+// Expected values are FNV-1a 32-bit computed independently (published vectors and a Python reference).
+test('fingerprint of an empty subject and body is the FNV-1a hash of a single newline', () => {
+  assert.equal(shareLink.fingerprint('', ''), '0f0c6cdd');
+});
+
+test('fingerprint matches known FNV-1a values for subject and body joined by a newline', () => {
+  assert.equal(shareLink.fingerprint('a', 'b'), '28e4c710');
+  assert.equal(shareLink.fingerprint('Hi', 'Body'), '93cd955c');
+});
+
+test('fingerprint is stable and changes when the subject or the body changes', () => {
+  assert.equal(shareLink.fingerprint('Late', 'Body'), shareLink.fingerprint('Late', 'Body'));
+  assert.notEqual(shareLink.fingerprint('Late', 'Body'), shareLink.fingerprint('Late!', 'Body'));
+  assert.notEqual(shareLink.fingerprint('Late', 'Body'), shareLink.fingerprint('Late', 'Body.'));
+  assert.match(shareLink.fingerprint('Late', 'Body'), /^[0-9a-f]{8}$/);
+});
+
+test('fingerprint hashes UTF-16 code units, so Cyrillic and emoji text has its own known value', () => {
+  assert.equal(shareLink.fingerprint('Я', '🚚'), 'be0d202b');
+});
+
+test('replaceName turns every occurrence of the name into the name placeholder', () => {
+  assert.equal(shareLink.replaceName('Hi, Ann Lee. Ann Lee here.', 'Ann Lee'), 'Hi, {{name}}. {{name}} here.');
+});
+
+test('replaceName leaves the text unchanged when the name is empty or only whitespace', () => {
+  assert.equal(shareLink.replaceName('Hi there', ''), 'Hi there');
+  assert.equal(shareLink.replaceName('Hi  there', ' '), 'Hi  there');
+});
+
+test('replaceName matches the name without its surrounding whitespace', () => {
+  assert.equal(shareLink.replaceName('Thanks, Ann Lee', '  Ann Lee '), 'Thanks, {{name}}');
+});
+
+test('replaceName leaves text that does not contain the name unchanged', () => {
+  assert.equal(shareLink.replaceName('Hello support.', 'Ann Lee'), 'Hello support.');
+});
+
+test('fillName puts the trimmed name into every name placeholder', () => {
+  assert.equal(shareLink.fillName('Hi, {{name}}. {{name}} here.', ' Ann Lee '), 'Hi, Ann Lee. Ann Lee here.');
+});
+
+test('fillName keeps the name placeholder when the name is empty or only whitespace', () => {
+  assert.equal(shareLink.fillName('Thanks, {{name}}', ''), 'Thanks, {{name}}');
+  assert.equal(shareLink.fillName('Thanks, {{name}}', '  '), 'Thanks, {{name}}');
+});
+
+// Values from the module's realm are compared as plain JSON data.
+const plain = value => JSON.parse(JSON.stringify(value));
+
+test('a built-in template reference survives a compressed share link', async () => {
+  const state = {template: {key: 'late', builtin: '0f0c6cdd'}};
+  const fragment = await shareLink.encode(state);
+  assert.match(fragment, /^v1\.[A-Za-z0-9_-]+$/);
+  assert.deepEqual(plain(await shareLink.decode(fragment)), {state, problems: []});
+});
+
+const parts = [
+  ['a custom template with its own subject and body', {template: {key: 'custom', subject: 'Late {{date}}', body: 'Hi, {{name}}'}}],
+  ['fields with standard and custom keys', {fields: {date: '2026-10-01', start: '09:00', end: '', station: 'DXX1', details: 'Gate 3', route_id: 'R7'}}],
+  ['manual edits of the subject and body', {edits: {subject: 'Late today', body: 'Sorry, {{name}}'}}],
+  ['recipients', {recipients: {support: true, jeff: false, custom: true, address: 'lead@example.com'}}],
+  ['the generated email', {email: {to: ['support@example.com', 'lead@example.com'], subject: 'Late', body: 'Hi'}}],
+  ['Cyrillic and emoji text', {email: {to: ['support@example.com'], subject: 'Опоздание 🚚', body: 'Привет, {{name}} 👋'}}],
+];
+for (const [name, state] of parts) {
+  test(`a compressed share link keeps ${name}`, async () => {
+    const fragment = await shareLink.encode(state);
+    assert.match(fragment, /^v1\./);
+    assert.deepEqual(plain(await shareLink.decode(fragment)), {state, problems: []});
+  });
+}
+for (const [name, state] of parts) {
+  test(`an uncompressed share link keeps ${name}`, async () => {
+    const fragment = await plainLink.encode(state);
+    assert.match(fragment, /^v1u\.[A-Za-z0-9_-]+$/);
+    assert.deepEqual(plain(await plainLink.decode(fragment)), {state, problems: []});
+  });
+}
+
+test('a compressed share link keeps a long body whose compressed data spans several base64 chunks', async () => {
+  let seed = 1, body = '';
+  while (body.length < 100000) {
+    seed ^= seed << 13;
+    seed ^= seed >>> 17;
+    seed ^= seed << 5;
+    body += String.fromCharCode(33 + (seed >>> 0) % 94);
+  }
+  const state = {email: {to: [], subject: 'Long', body}};
+  const fragment = await shareLink.encode(state);
+  assert.ok(fragment.length > 0x8000 * 2, 'the compressed data must exceed two chunks');
+  assert.deepEqual(plain(await shareLink.decode(fragment)), {state, problems: []});
+});
+
+test('a browser with compression streams opens an uncompressed share link', async () => {
+  const state = {edits: {subject: 'Late', body: 'Hi'}};
+  const fragment = await plainLink.encode(state);
+  assert.deepEqual(plain(await shareLink.decode(fragment)), {state, problems: []});
+});
+
+test('a browser without decompression reports a compressed share link as a compression problem', async () => {
+  const fragment = await shareLink.encode({edits: {subject: 'Late', body: 'Hi'}});
+  assert.deepEqual(plain(await plainLink.decode(fragment)), {state: {}, problems: [{part: 'compression'}]});
+});
+
+test('decode accepts the fragment with its leading hash', async () => {
+  const state = {edits: {subject: 'Late', body: 'Hi'}};
+  for (const link of [shareLink, plainLink]) {
+    const fragment = await link.encode(state);
+    assert.deepEqual(plain(await link.decode(`#${fragment}`)), {state, problems: []});
+  }
+});
+
+test('a share link of another version is reported with that version and opens nothing', async () => {
+  assert.deepEqual(plain(await shareLink.decode('v2.eyJ9')), {state: {}, problems: [{part: 'version', version: '2'}]});
+  assert.deepEqual(plain(await shareLink.decode('#v10u.e30')), {state: {}, problems: [{part: 'version', version: '10'}]});
+});
+
+const broken = {state: {}, problems: [{part: 'link'}]};
+
+test('a fragment without a well-formed version prefix or without data is a broken link', async () => {
+  for (const fragment of ['', '#', 'hello', 'v.e30', 'v1e30', 'V1.e30', 'v1x.e30', 'v1.', '#v1u.']) {
+    assert.deepEqual(plain(await shareLink.decode(fragment)), broken, fragment);
+  }
+});
+
+test('data that is not base64url is a broken link', async () => {
+  for (const fragment of ['v1u.e3+0', 'v1u.e3/0', 'v1u.e30=', 'v1u.e3 0', 'v1u.e30%', 'v1u.eyJ9e', 'v1.eJ!']) {
+    assert.deepEqual(plain(await shareLink.decode(fragment)), broken, fragment);
+  }
+});
+
+test('a compressed share link cut short is a broken link', async () => {
+  const fragment = await shareLink.encode({email: {to: ['support@example.com'], subject: 'Late', body: 'Hi there'}});
+  for (const cut of [fragment.slice(0, -6), fragment.slice(0, 8)]) {
+    assert.deepEqual(plain(await shareLink.decode(cut)), broken, cut);
+  }
+});
+
+test('data that is not UTF-8 JSON of an object is a broken link', async () => {
+  const invalidUtf8 = Buffer.concat([Buffer.from('{"edits":{"subject":"'), Buffer.from([0xff]), Buffer.from('","body":""}}')]);
+  const payloads = [invalidUtf8, Buffer.from([0xff, 0xfe, 0x7b, 0x7d]), 'not json', '{"edits":', '[1,2]', '"text"', 'null', '42'].map(Buffer.from);
+  for (const payload of payloads) {
+    for (const fragment of [`v1u.${payload.toString('base64url')}`, `v1.${zlib.deflateSync(payload).toString('base64url')}`]) {
+      assert.deepEqual(plain(await shareLink.decode(fragment)), broken, fragment);
+    }
+  }
+});
+
+const validState = {
+  template: {key: 'late', builtin: '0f0c6cdd'},
+  fields: {date: '2026-10-01', start: '09:00', end: '13:00', station: 'DXX1', details: '', route_id: 'R7'},
+  edits: {subject: 'Late', body: 'Hi, {{name}}'},
+  recipients: {support: true, jeff: false, custom: true, address: 'lead@example.com'},
+  email: {to: ['support@example.com'], subject: 'Late', body: 'Hi'},
+};
+
+// Encodes the valid state with one part replaced and decodes it again.
+async function decodeWith(part, value) {
+  return plain(await shareLink.decode(await shareLink.encode({...validState, [part]: value})));
+}
+
+// The valid state without one part.
+function without(part) {
+  const {[part]: dropped, ...rest} = validState;
+  return rest;
+}
+
+test('a whole valid state opens without problems', async () => {
+  assert.deepEqual(await decodeWith('template', validState.template), {state: validState, problems: []});
+});
+
+test('an invalid template is dropped with a template problem while the other parts open', async () => {
+  const invalid = [null, 'late', [], {}, {key: '', builtin: '0f0c6cdd'}, {key: 'late', builtin: '0F0C6CDD'}, {key: 'late', builtin: 'abc'},
+    {key: 'late', builtin: 12345678}, {key: 7, builtin: '0f0c6cdd'}, {key: 'custom', subject: 'Late'}, {key: 'custom', subject: 'Late', body: 3},
+    {key: '', subject: 'Late', body: 'Hi'}, {subject: 'Late', body: 'Hi'}];
+  for (const template of invalid) {
+    assert.deepEqual(await decodeWith('template', template), {state: without('template'), problems: [{part: 'template'}]}, JSON.stringify(template));
+  }
+});
+
+test('invalid manual edits are dropped with an edits problem while the other parts open', async () => {
+  for (const edits of [null, 'Late', [], {subject: 'Late'}, {body: 'Hi'}, {subject: 1, body: 'Hi'}, {subject: 'Late', body: null}]) {
+    assert.deepEqual(await decodeWith('edits', edits), {state: without('edits'), problems: [{part: 'edits'}]}, JSON.stringify(edits));
+  }
+});
+
+test('invalid recipients are dropped with a recipients problem while the other parts open', async () => {
+  const valid = validState.recipients;
+  const invalid = [null, true, [], {...valid, support: 'yes'}, {...valid, jeff: 1}, {...valid, custom: null}, {...valid, address: false},
+    {jeff: false, custom: true, address: ''}, {support: true, jeff: false, custom: false}];
+  for (const recipients of invalid) {
+    assert.deepEqual(await decodeWith('recipients', recipients), {state: without('recipients'), problems: [{part: 'recipients'}]}, JSON.stringify(recipients));
+  }
+});
+
+test('an invalid generated email is dropped with an email problem while the other parts open', async () => {
+  const valid = validState.email;
+  const invalid = [null, 'Late', [], {...valid, to: 'support@example.com'}, {...valid, to: ['support@example.com', 3]}, {...valid, to: {}},
+    {...valid, subject: null}, {...valid, body: 1}, {to: [], subject: 'Late'}];
+  for (const email of invalid) {
+    assert.deepEqual(await decodeWith('email', email), {state: without('email'), problems: [{part: 'email'}]}, JSON.stringify(email));
+  }
+});
+
+test('fields that are not an object are dropped with a fields problem while the other parts open', async () => {
+  for (const fields of [null, 'date', [], ['2026-10-01'], 5, true]) {
+    assert.deepEqual(await decodeWith('fields', fields), {state: without('fields'), problems: [{part: 'fields'}]}, JSON.stringify(fields));
+  }
+});
+
+// Decodes the valid fields with one entry set to the given value, expecting that entry dropped.
+async function assertFieldDropped(key, value) {
+  const decoded = await decodeWith('fields', {...validState.fields, [key]: value});
+  const {[key]: dropped, ...kept} = validState.fields;
+  assert.deepEqual(decoded, {state: {...validState, fields: kept}, problems: [{part: 'field', key}]}, `${key}: ${JSON.stringify(value)}`);
+}
+
+test('a date that is not a real calendar date is dropped with a field problem while the other fields open', async () => {
+  for (const date of ['2026-02-30', '2026-13-01', '2025-02-29', '0000-01-01', '2026-1-01', '01.10.2026', '2026-10-01T00:00', ' ']) {
+    await assertFieldDropped('date', date);
+  }
+});
+
+test('a start or end that is not a time from 00:00 to 23:59 is dropped with a field problem while the other fields open', async () => {
+  for (const key of ['start', 'end']) {
+    for (const time of ['24:00', '23:60', '9:00', '09:00:00', '0900', 'noon', ' ']) await assertFieldDropped(key, time);
+  }
+});
+
+test('empty date, start and end fields open as empty', async () => {
+  const fields = {...validState.fields, date: '', start: '', end: ''};
+  assert.deepEqual(await decodeWith('fields', fields), {state: {...validState, fields}, problems: []});
+});
+
+test('a field whose key is not a field name, or is the name, is dropped with a field problem while the other fields open', async () => {
+  for (const key of ['name', '1st', '_hidden', 'route-id', 'route id', '', 'день']) await assertFieldDropped(key, 'value');
+});
+
+test('a field whose value is not text is dropped with a field problem while the other fields open', async () => {
+  for (const key of ['date', 'start', 'station', 'details', 'route_id']) {
+    for (const value of [null, 7, true, [], {}]) await assertFieldDropped(key, value);
+  }
+});
+
+test('unknown parts of a share link are ignored without a problem', async () => {
+  assert.deepEqual(await decodeWith('agent', {ready: true}), {state: validState, problems: []});
+});
+
+test('several invalid parts and field entries are all reported while the valid ones open', async () => {
+  const state = {...validState, template: {key: ''}, fields: {...validState.fields, date: '2026-02-30', end: '24:00'}, email: null};
+  const {date, end, ...fields} = validState.fields;
+  assert.deepEqual(plain(await shareLink.decode(await shareLink.encode(state))), {
+    state: {fields, edits: validState.edits, recipients: validState.recipients},
+    problems: [{part: 'template'}, {part: 'field', key: 'date'}, {part: 'field', key: 'end'}, {part: 'email'}],
+  });
+});

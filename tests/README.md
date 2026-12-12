@@ -8,7 +8,10 @@ node --test
 
 This runs the template rendering, field visibility, required field detection,
 and default value syntax/validation tests using the
-vendored Handlebars library, without installing npm dependencies.
+vendored Handlebars library, and the share link module tests
+(`share-link.test.mjs`: fingerprints, name placeholders, compressed and
+uncompressed encoding, versions, damaged and partially valid links), without
+installing npm dependencies.
 
 Browser checks use Python 3 and Playwright. Install Playwright in a virtual
 environment (`python -m pip install playwright`) and provide Chromium: the runner
@@ -29,5 +32,10 @@ comments, required field validation, custom text fields, defaults and manual
 input priority (including cleared fields), the copy menu, plain text, single-line
 JSON strings, JSON email objects with validated recipients (including clipboard
 fallbacks), hidden values, manual
-drafts, time field layout, and the Russian mobile form. Template syntax is documented in
+drafts, time field layout, and the Russian mobile form. It also checks share
+links: copying the link (including the manual fallback), the draft kept in the
+address bar without new history entries and restored on reload, opening a link
+in a fresh or a saved browser without changing its storage, built-in template
+markers, damaged links and unknown issue types, and links without compression
+support. Template syntax is documented in
 [template-fields.md](../docs/template-fields.md). It generates no email and sends nothing.

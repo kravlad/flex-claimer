@@ -33,6 +33,7 @@
     for(const {el,source} of staticText)el.textContent=t(source);
     for(const {el,attribute,source} of translatedAttributes)el.setAttribute(attribute,t(source));
     for(const [id,{source,suffix}] of dynamicText)$(id).textContent=t(source)+suffix;
+    showLinkNotice();
   }
   const recipientRows = [{checkbox:'sendSupport',email:'emailSupport'},{checkbox:'sendJeff',email:'emailJeff'},{checkbox:'sendCustom',email:'emailCustom'}];
   function selectedRecipientInputs() {
@@ -74,13 +75,18 @@
   $('emailCustom').value=preferences.addresses?.custom ?? '';
   language=preferences.language || 'en';
   let edited = false, pending = false;
+  // True while the custom address input holds an address opened from a share link: it is for this page only,
+  // so saving keeps the previously saved address until the recipient edits the input.
+  let linkAddress = false;
   function savePreferences() {
     if(editedFields.has('name'))preferences.name = $('name').value.trim();
     preferences.language = language;
-    preferences.addresses={custom:$('emailCustom').value.trim()};
+    if(!linkAddress)preferences.addresses={custom:$('emailCustom').value.trim()};
     try {localStorage.setItem(STORAGE_KEY,JSON.stringify(preferences));return true;} catch {return false;}
   }
-  function activeTemplate(){return preferences.templates[$('type').value] || defaults[$('type').value];}
+  // Templates opened from a share link, by issue type: they apply to this page only and are never saved.
+  const linkTemplates = {};
+  function activeTemplate(){const key=$('type').value;return linkTemplates[key] || preferences.templates[key] || defaults[key];}
   const fieldIds = ['date', 'start', 'end', 'station', 'name', 'details'];
   const fieldInputs = new Map(fieldIds.map(id=>[id,$(id)]));
   const editedFields = new Set(preferences.name?['name']:[]);
@@ -152,6 +158,7 @@
     if(!contains(t.body,'name')) body+=`\n\n${emailText.signoff}${data.name?'\n'+data.name:''}`;
     $('body').value=body;
     edited=false;pending=false;$('pendingNotice').hidden=true;setUiText('draftBadge','Template');setUiText('error','');setUiText('actionStatus','');
+    writeShareLink();
   }
   function parametersChanged(){
     setUiText('actionStatus','');
@@ -173,11 +180,12 @@
     $(email).addEventListener('input',()=>{updateRecipientHint();setUiText('error','');setUiText('actionStatus','');});
     $(email).addEventListener('change',()=>{$(email).value=$(email).value.trim();updateRecipientHint();savePreferences();});
   }
+  $('emailCustom').addEventListener('input',()=>{linkAddress=false;});
   $('language').addEventListener('change',()=>{language=$('language').value==='en'?'en':'ru';applyLanguage();savePreferences();});
   $('regenerate').addEventListener('click',render);
   function replaceTemplate(callback){
     if(edited&&!window.confirm(t('Replace your manual email edits with the template text?')))return;
-    callback();const stored=savePreferences();loadEditor();render();
+    callback();delete linkTemplates[$('type').value];const stored=savePreferences();loadEditor();render();
     setUiText('templateStatus',stored?'Template saved in this browser.':'Template applied. Browser storage is unavailable, so it may be lost after closing the page.');
   }
   $('saveTemplate').addEventListener('click',()=>{
@@ -228,11 +236,108 @@
     const link=document.createElement('a');link.href=url;document.body.appendChild(link);link.click();link.remove();
     setUiText('actionStatus','Your mail app was requested to open. If no draft appeared, use Copy text.');
   });
+  // The state a share link carries (see share-link.js). A built-in template travels as a fingerprint,
+  // only touched fields travel, and the sender's name is replaced with {{name}}; the name and language never travel.
+  function shareState(){
+    const key=$('type').value,active=activeTemplate(),builtin=defaults[key];
+    const template=active.subject===builtin.subject&&active.body===builtin.body?{key,builtin:FlexShareLink.fingerprint(builtin.subject,builtin.body)}:{key,subject:active.subject,body:active.body};
+    const fields={};
+    for(const field of editedFields)if(field!=='name')fields[field]=fieldInputs.get(field).value;
+    const withoutName=text=>FlexShareLink.replaceName(text,$('name').value);
+    const subject=withoutName($('subject').value),body=withoutName($('body').value);
+    const state={template,fields};
+    if(edited)state.edits={subject,body};
+    state.recipients={support:$('sendSupport').checked,jeff:$('sendJeff').checked,custom:$('sendCustom').checked,address:$('emailCustom').value};
+    state.email={to:uniqueAddresses(selectedRecipientInputs()),subject,body};
+    return state;
+  }
+  let shareSequence=0,linkOpened=false;
+  // Puts the current draft into the address fragment without adding a history entry. Encoding is async, so
+  // only the newest call writes: an older, slower encode never replaces a newer link. Nothing is written
+  // before the link the page was opened with has been applied, so loading never overwrites it.
+  async function writeShareLink(){
+    if(!linkOpened)return;
+    const sequence=++shareSequence,fragment=await FlexShareLink.encode(shareState());
+    if(sequence===shareSequence)history.replaceState(history.state,'',`${location.pathname}${location.search}#${fragment}`);
+  }
+  // Any user edit may change the draft (fields, type, subject and body, recipients), so every input and change
+  // event rewrites the link; the edit's own handlers have run by the time the event bubbles to the document.
+  for(const type of ['input','change'])document.addEventListener(type,writeShareLink);
+  // What the page tells about the opened share link, one line each; functions, so they read in the current language.
+  const linkMessages=[];
+  // A link that opens nothing, by the problem share-link.js reports for it.
+  const unreadableLinks={
+    link:'This link is damaged or incomplete and could not be opened.',
+    version:'This link was made by an unknown version of the page and could not be opened.',
+    compression:'This browser cannot decompress this link, so it could not be opened.'
+  };
+  // How the notice names a part of a link that could not be restored.
+  const partNames={template:'template',fields:'field values',edits:'manual edits',recipients:'recipients',email:'generated email'};
+  const problemName=({part,key})=>part==='field'?t('field “{key}”').replace('{key}',key):t(partNames[part]);
+  function showLinkNotice(){
+    $('linkNotice').replaceChildren(...linkMessages.map(message=>{const line=document.createElement('div');line.textContent=message();return line;}));
+    $('linkNotice').hidden=!linkMessages.length;
+  }
+  // Opens the draft in the address fragment on this page only: nothing from a link is saved, so the
+  // recipient's stored templates, name, custom address and language stay as they were.
+  async function openShareLink(){
+    const fragment=location.hash.slice(1);
+    if(!fragment)return;
+    const {state:{template,fields={},edits,recipients},problems}=await FlexShareLink.decode(fragment);
+    const unreadable=unreadableLinks[problems[0]?.part];
+    if(unreadable){linkMessages.push(()=>t(unreadable));showLinkNotice();return;}
+    const known=template&&Object.hasOwn(defaults,template.key);
+    const selectType=key=>{$('type').value=key;typeMenu.sync();};
+    if(known&&template.builtin){
+      // A built-in marker opens the current built-in text, even over the recipient's saved version.
+      const builtin=defaults[template.key];
+      linkTemplates[template.key]=builtin;selectType(template.key);
+      if(template.builtin!==FlexShareLink.fingerprint(builtin.subject,builtin.body))linkMessages.push(()=>t('The template was updated after this link was made. The email may differ from what the sender saw.'));
+    }else if(template&&!template.builtin&&!FlexTemplating.check(template.subject,template.body)){
+      // The text of a type that no longer exists still opens, as the custom template.
+      const key=known?template.key:'custom';
+      linkTemplates[key]={subject:template.subject,body:template.body};selectType(key);
+      if(!known)linkMessages.push(()=>t('The issue type from this link no longer exists. Its template opened as Custom.'));
+    }else if(template){
+      // Invalid text, or a built-in marker of a type that no longer exists: the template is not restored.
+      // A known type still opens, with the recipient's usual template for it.
+      problems.unshift({part:'template'});
+      if(known)selectType(template.key);
+    }
+    // Restored fields count as touched, so the template's defaults do not replace them; a custom field gets
+    // its input even when the template hides it, to keep the sender's hidden values.
+    for(const [key,value] of Object.entries(fields)){
+      if(!fieldInputs.has(key))addCustomField(key);
+      editedFields.add(key);fieldInputs.get(key).value=value;
+    }
+    loadEditor();render();
+    // The recipient's saved name fills {{name}}; without one the placeholder stays, showing what is missing.
+    const name=preferences.name||'';
+    if(edits){$('subject').value=FlexShareLink.fillName(edits.subject,name);$('body').value=FlexShareLink.fillName(edits.body,name);edited=true;setUiText('draftBadge','Edited by you');}
+    if(recipients){
+      $('sendSupport').checked=recipients.support;$('sendJeff').checked=recipients.jeff;$('sendCustom').checked=recipients.custom;
+      $('emailCustom').value=recipients.address;linkAddress=true;updateRecipientHint();
+    }
+    if(problems.length)linkMessages.push(()=>t('Some parts of this link could not be restored: ')+problems.map(problemName).join(', '));
+    showLinkNotice();
+  }
   const copyMenu=$('copyMenu'),copyToggle=copyMenu.querySelector('summary');
   document.addEventListener('click',event=>{if(!copyMenu.contains(event.target))copyMenu.open=false;});
   document.addEventListener('keydown',event=>{
     if(event.key==='Escape'&&copyMenu.open){event.preventDefault();copyMenu.open=false;copyToggle.focus();}
   });
+  // Copies text with the Clipboard API, falling back to a selected hidden textarea. Resolves to false
+  // when both fail, so the caller can offer the text for manual copying.
+  async function writeClipboard(text){
+    try {
+      if(!navigator.clipboard?.writeText)throw new Error('Clipboard API unavailable');
+      await navigator.clipboard.writeText(text);return true;
+    } catch {
+      const temp=document.createElement('textarea');temp.value=text;temp.style.cssText='position:fixed;top:0;left:0;opacity:0';temp.setAttribute('readonly','');document.body.appendChild(temp);temp.select();temp.setSelectionRange(0,temp.value.length);
+      let success=false;try {success=document.execCommand('copy');}catch{}temp.remove();
+      return success;
+    }
+  }
   async function copyEmail(format='text'){
     copyMenu.open=false;copyToggle.focus();
     if(!validate())return;
@@ -243,21 +348,14 @@
       text=JSON.stringify({to,subject:$('subject').value,body:text});
     }else if(format==='line')text=JSON.stringify(text);
     if(format!=='text')text=text.replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
-    try {
-      if(!navigator.clipboard?.writeText)throw new Error('Clipboard API unavailable');
-      await navigator.clipboard.writeText(text);
-    } catch {
-      const temp=document.createElement('textarea');temp.value=text;temp.style.cssText='position:fixed;top:0;left:0;opacity:0';temp.setAttribute('readonly','');document.body.appendChild(temp);temp.select();temp.setSelectionRange(0,temp.value.length);
-      let success=false;try {success=document.execCommand('copy');}catch{}temp.remove();
-      if(!success){
-        if(format!=='text'){
-          window.prompt(t('Copy this JSON using Ctrl/Cmd+C:'),text);
-          setUiText('actionStatus','Automatic copying is unavailable. Copy the JSON from the dialog.');
-        }else{
-          $('body').focus();$('body').select();setUiText('actionStatus','The text is selected. Copy it using the menu or Ctrl/Cmd+C.');
-        }
-        return;
+    if(!await writeClipboard(text)){
+      if(format!=='text'){
+        window.prompt(t('Copy this JSON using Ctrl/Cmd+C:'),text);
+        setUiText('actionStatus','Automatic copying is unavailable. Copy the JSON from the dialog.');
+      }else{
+        $('body').focus();$('body').select();setUiText('actionStatus','The text is selected. Copy it using the menu or Ctrl/Cmd+C.');
       }
+      return;
     }
     const message=format==='object'?'Email copied as a JSON object.':format==='line'?'Email body copied as a single-line JSON string.':'Email body copied.';
     setUiText('actionStatus',message);
@@ -265,6 +363,18 @@
   $('copy').addEventListener('click',()=>copyEmail());
   $('copyOneLine').addEventListener('click',()=>copyEmail('line'));
   $('copyJson').addEventListener('click',()=>copyEmail('object'));
+  // Copies the page address with the current draft. Unlike the email copies it does not check the draft:
+  // a share link may carry unfinished work.
+  async function copyShareLink(){
+    copyMenu.open=false;copyToggle.focus();
+    await opening;await writeShareLink();
+    const url=location.href;
+    if(await writeClipboard(url)){setUiText('actionStatus','Share link copied. It contains the data you entered, so share it only with people you trust.');return;}
+    window.prompt(t('Copy this link using Ctrl/Cmd+C:'),url);
+    setUiText('actionStatus','Automatic copying is unavailable. Copy the link from the dialog.');
+  }
+  $('copyShareLink').addEventListener('click',copyShareLink);
   $('blockForm').addEventListener('submit',event=>{event.preventDefault();$('createEmail').click();});
   applyLanguage();updateRecipientHint();loadEditor();render();
+  const opening=openShareLink().then(()=>{linkOpened=true;return writeShareLink();});
 })();

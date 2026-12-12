@@ -19,6 +19,8 @@
     }
   }
 
+  // Whether a value is valid for a field: '' or YYYY-MM-DD for date, '' or HH:mm for start and end, never
+  // a value for block (it is derived), any text otherwise. Checks quoted defaults and share link fields.
   function validDefault(key, value) {
     if (key === 'block') return false;
     if (value === '') return true;
@@ -121,5 +123,5 @@
     return {visible: keys.filter(key => used.has(key)), required: keys.filter(key => required.has(key)), defaults};
   }
 
-  root.FlexTemplating = {variables, check, render, fields, interpolates};
+  root.FlexTemplating = {variables, check, render, fields, interpolates, validDefault};
 })(window);
