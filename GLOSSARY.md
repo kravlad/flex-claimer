@@ -5,8 +5,27 @@ Flex Claimer helps an Amazon Flex driver prepare a support email about a problem
 ## Language
 
 **Template**:
-The subject and body pattern for one issue type, with variables that the driver's details fill in.
+A subject and body pattern, with variables that the driver's details fill in: a
+built-in template or an own template.
 _Avoid_: Email, email text
+
+**Built-in template**:
+The template of an issue type that ships with the app. The driver cannot change it
+for good: edits to it apply to the current email only, unless the driver saves them
+as an own template.
+_Avoid_: Default template, override
+
+**Own template**:
+A template that the driver saved under a name of their choosing in their browser.
+It belongs to no issue type; the app lists own templates under "My templates", next
+to the issue types.
+_Avoid_: Custom template, saved template, personal template
+
+**Base template**:
+The template an own template was made from: a built-in template, another own
+template, or none for an own template started blank. The own template keeps the
+link to its base until the base is gone; its text stays its own either way.
+_Avoid_: Parent template, source template
 
 **Email**:
 The message prepared for one issue: recipients, subject and email body, built from a template and editable before it leaves the app.
@@ -19,7 +38,8 @@ _Avoid_: Template text, complaint text
 ### Sharing
 
 **Share link**:
-A link that reopens the page with the sender's template, the fields they touched,
+A link that reopens the page with the sender's template (and its name, for an own
+template), the fields they touched,
 their manual edits and recipients, and carries the generated email itself. It never
 carries the sender's name or interface language.
 _Avoid_: template link
