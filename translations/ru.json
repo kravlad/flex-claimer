@@ -117,6 +117,8 @@
   "Share link copied. It contains the data you entered, so share it only with people you trust.": "Ссылка скопирована. В ней есть введённые тобой данные, поэтому делись ею только с теми, кому доверяешь.",
   "Copy this link using Ctrl/Cmd+C:": "Скопируй ссылку с помощью Ctrl/Cmd+C:",
   "Automatic copying is unavailable. Copy the link from the dialog.": "Автоматическое копирование недоступно. Скопируй ссылку из диалога.",
+  "Copy JSON link": "Копировать ссылку JSON",
+  "JSON link copied. It contains the data you entered, so share it only with people you trust.": "Ссылка JSON скопирована. В ней есть введённые тобой данные, поэтому делись ею только с теми, кому доверяешь.",
   "The template was updated after this link was made. The email may differ from what the sender saw.": "Шаблон изменился после создания этой ссылки. Письмо может отличаться от того, что видел отправитель.",
   "This link is damaged or incomplete and could not be opened.": "Ссылка повреждена или неполная, открыть её не получилось.",
   "This link was made by an unknown version of the page and could not be opened.": "Ссылка создана неизвестной версией страницы, открыть её не получилось.",

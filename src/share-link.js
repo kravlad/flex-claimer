@@ -138,7 +138,8 @@
 
   // English source texts of what the page tells about an opened link, for the page to translate: a link that
   // opens nothing by its problem part, the template notes by the ids openTemplate returns, how a part that
-  // could not be restored is named (keyed like checkers), and the name of one field, with {key} for its key.
+  // could not be restored is named (keyed like checkers), the name of one field, with {key} for its key, and the
+  // start of the line that lists the parts not restored.
   const texts = {
     unreadable: {
       link: 'This link is damaged or incomplete and could not be opened.',
@@ -151,6 +152,7 @@
     },
     parts: {template: 'template', fields: 'field values', edits: 'manual edits', recipients: 'recipients', email: 'generated email'},
     field: 'field “{key}”',
+    partly: 'Some parts of this link could not be restored: ',
   };
 
   // Reads a fragment back into {state, problems}. Never throws: a link that cannot be read at
@@ -203,5 +205,54 @@
     return opened;
   }
 
-  root.FlexShareLink = {fingerprint, replaceName, fillName, encode, decode, openTemplate, texts};
+  // The problems of the machine view. They are always English, whatever the interface language, so agents get stable text.
+  const machineTexts = {
+    missing: 'Required field “{key}” is empty.',
+    variables: 'The email still contains template variables: {list}.',
+    noRecipient: 'No recipient is selected.',
+    mismatch: 'The stored email differs from what the current template generates.',
+    none: 'The address holds no share link.',
+  };
+
+  // The text of a problem that kept the whole link from opening (part 'none': the address holds no link),
+  // or undefined for a problem of one part.
+  const wholeLinkProblem = ({part}) => part === 'none' ? machineTexts.none : texts.unreadable[part];
+
+  // The template variables left in the text, once each in order of appearance, matched as the form's send check
+  // matches them; the name placeholder is not counted, as an agent may sign the email itself.
+  function leftVariables(text) {
+    return [...new Set(text.match(/\{\{[^{}]+\}\}/g))].filter(variable => variable !== '{{name}}');
+  }
+
+  // The machine view of an agent link: the email stored in the link, with the saved name filling {{name}}
+  // (without one the placeholder stays), whether it is ready to send, and what keeps it from being ready.
+  // problems holds the problems of reading the link, as decode and openTemplate report them, or {part: 'none'} for an
+  // address without a link; without the email part the output is an empty email. missing holds the keys of the
+  // required fields left empty on the page that opened the link; mismatch tells that the stored email differs from
+  // what the current template generates, a warning that alone keeps the email complete. Returns plain data:
+  // {to, subject, body, name, complete, problems}, the shape of "Copy as JSON object" plus three keys.
+  function machineOutput({email = {to: [], subject: '', body: ''}, name = '', problems: linkProblems = [], missing = [], mismatch = false}) {
+    const subject = fillName(email.subject, name), body = fillName(email.body, name);
+    const problems = linkProblems.map(wholeLinkProblem).filter(Boolean);
+    const parts = linkProblems.filter(problem => !wholeLinkProblem(problem));
+    if (parts.length) problems.push(texts.partly + parts.map(({part, key}) => part === 'field' ? texts.field.replace('{key}', key) : texts.parts[part]).join(', '));
+    for (const key of missing) problems.push(machineTexts.missing.replace('{key}', key));
+    const variables = leftVariables(`${subject}\n${body}`);
+    if (variables.length) problems.push(machineTexts.variables.replace('{list}', variables.join(', ')));
+    if (!email.to.length) problems.push(machineTexts.noRecipient);
+    if (mismatch) problems.push(machineTexts.mismatch);
+    const complete = !missing.length && !variables.length && email.to.length > 0;
+    return {to: [...email.to], subject, body, name, complete, problems};
+  }
+
+  // Writes a machineOutput result as the page shows it: format 'json' is the output as JSON indented by two spaces;
+  // 'text' is, when there are problems, a "Problems:" line with one "- " line per problem, then "To:" (addresses
+  // joined by ", ") and "Subject:" lines, an empty line and the body.
+  function formatMachine(output, format) {
+    if (format === 'json') return JSON.stringify(output, null, 2);
+    const problems = output.problems.length ? ['Problems:', ...output.problems.map(problem => `- ${problem}`)] : [];
+    return [...problems, `To: ${output.to.join(', ')}`, `Subject: ${output.subject}`, '', output.body].join('\n');
+  }
+
+  root.FlexShareLink = {fingerprint, replaceName, fillName, encode, decode, openTemplate, machineOutput, formatMachine, texts};
 })(window);

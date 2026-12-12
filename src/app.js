@@ -282,9 +282,15 @@
   async function openShareLink(){
     const fragment=location.hash.slice(1);
     if(!fragment)return true;
-    const {state:{template,fields={},edits,recipients},problems}=await FlexShareLink.decode(fragment);
+    // The recipient's saved name fills {{name}}; without one the placeholder stays, showing what is missing.
+    return applyShareLink(await FlexShareLink.decode(fragment),preferences.name||'').applied;
+  }
+  // Applies a decoded share link to the form, with name filling the {{name}} placeholders of fields and edits, and
+  // shows what it tells about the link. Returns whether the draft was applied and every problem of the link,
+  // those of decoding and of opening its template.
+  function applyShareLink({state:{template,fields={},edits,recipients},problems},name){
     const unreadable=linkTexts.unreadable[problems[0]?.part];
-    if(unreadable){linkMessages.push(()=>t(unreadable));showLinkNotice();return false;}
+    if(unreadable){linkMessages.push(()=>t(unreadable));showLinkNotice();return {applied:false,problems};}
     if(template){
       // A built-in marker opens the current built-in text, even over the recipient's saved version; the text of a
       // type that no longer exists opens as the custom template; a template that is not restored leaves a known
@@ -295,8 +301,6 @@
       if(opened.note)linkMessages.push(()=>t(linkTexts.notes[opened.note]));
       if(opened.problem)problems.unshift(opened.problem);
     }
-    // The recipient's saved name fills {{name}}; without one the placeholder stays, showing what is missing.
-    const name=preferences.name||'';
     // Restored fields count as touched, so the template's defaults do not replace them; a custom field gets
     // its input even when the template hides it, to keep the sender's hidden values.
     for(const [key,value] of Object.entries(fields)){
@@ -309,9 +313,35 @@
       $('sendSupport').checked=recipients.support;$('sendJeff').checked=recipients.jeff;$('sendCustom').checked=recipients.custom;
       $('emailCustom').value=recipients.address;linkAddress=true;updateRecipientHint();
     }
-    if(problems.length)linkMessages.push(()=>t('Some parts of this link could not be restored: ')+problems.map(problemName).join(', '));
+    if(problems.length)linkMessages.push(()=>t(linkTexts.partly)+problems.map(problemName).join(', '));
     showLinkNotice();
-    return true;
+    return {applied:true,problems};
+  }
+  // ?view=json or ?view=text shows the machine view of an agent link instead of the form (see machineOutput in
+  // share-link.js); any other view opens the form.
+  const view=new URLSearchParams(location.search).get('view');
+  const machineFormat=view==='json'||view==='text'?view:null;
+  // Replaces the page with the email stored in the link, in machine-readable form. The link is applied to the hidden
+  // form, which writes neither storage nor the address, to find empty required fields and to regenerate the email
+  // from the current template. That draft is made with the name as the stored email carries it (the placeholder, or
+  // none), so the sender's and the reader's names never count as a difference; an email edited by hand is not compared.
+  async function showMachineView(format){
+    const name=preferences.name||'',fragment=location.hash.slice(1);
+    let input={name,problems:[{part:'none'}]};
+    if(fragment){
+      const decoded=await FlexShareLink.decode(fragment),{email,edits}=decoded.state;
+      const signName=email&&`${email.subject}\n${email.body}`.includes('{{name}}')?'{{name}}':'';
+      editedFields.add('name');$('name').value=signName;
+      const {applied,problems}=applyShareLink(decoded,signName);
+      input={name,email,problems};
+      if(applied){
+        input.missing=[...fieldInputs].filter(([key,control])=>control.required&&!(key==='name'?name:control.value).trim()).map(([key])=>key);
+        input.mismatch=!!email&&!edits&&($('subject').value!==email.subject||$('body').value!==email.body);
+      }
+    }
+    const output=document.createElement('pre');output.id='machineView';
+    output.textContent=FlexShareLink.formatMachine(FlexShareLink.machineOutput(input),format);
+    document.documentElement.lang='en';document.body.replaceChildren(output);
   }
   const copyMenu=$('copyMenu'),copyToggle=copyMenu.querySelector('summary');
   document.addEventListener('click',event=>{if(!copyMenu.contains(event.target))copyMenu.open=false;});
@@ -355,20 +385,23 @@
   $('copy').addEventListener('click',()=>copyEmail());
   $('copyOneLine').addEventListener('click',()=>copyEmail('line'));
   $('copyJson').addEventListener('click',()=>copyEmail('object'));
-  // Copies the page address with the current draft. Unlike the email copies it does not check the draft:
-  // a share link may carry unfinished work.
-  async function copyShareLink(){
+  // Copies the page address with the current draft; an agent link adds ?view=json, which opens it as the machine view.
+  // Unlike the email copies it does not check the draft: a share link may carry unfinished work.
+  async function copyShareLink(agent=false){
     copyMenu.open=false;copyToggle.focus();
     await shareLinkOpening;await writeShareLink();
-    const url=location.href;
-    if(await writeClipboard(url)){setUiText('actionStatus','Share link copied. It contains the data you entered, so share it only with people you trust.');return;}
-    window.prompt(t('Copy this link using Ctrl/Cmd+C:'),url);
+    const url=new URL(location.href);
+    if(agent)url.searchParams.set('view','json');
+    if(await writeClipboard(url.href)){setUiText('actionStatus',agent?'JSON link copied. It contains the data you entered, so share it only with people you trust.':'Share link copied. It contains the data you entered, so share it only with people you trust.');return;}
+    window.prompt(t('Copy this link using Ctrl/Cmd+C:'),url.href);
     setUiText('actionStatus','Automatic copying is unavailable. Copy the link from the dialog.');
   }
-  $('copyShareLink').addEventListener('click',copyShareLink);
+  $('copyShareLink').addEventListener('click',()=>copyShareLink());
+  $('copyAgentLink').addEventListener('click',()=>copyShareLink(true));
   $('blockForm').addEventListener('submit',event=>{event.preventDefault();$('createEmail').click();});
   applyLanguage();updateRecipientHint();loadEditor();render();
   // Once the link is processed, user edits write the draft; only an applied draft replaces the link at once,
   // so an unreadable link stays in the address (and shows its notice on reload) until the first edit.
-  const shareLinkOpening=openShareLink().then(applied=>{linkOpened=true;if(applied)return writeShareLink();});
+  // The machine view never writes the link: the page it replaces takes no edits.
+  const shareLinkOpening=machineFormat?showMachineView(machineFormat):openShareLink().then(applied=>{linkOpened=true;if(applied)return writeShareLink();});
 })();

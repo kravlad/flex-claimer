@@ -85,3 +85,78 @@ Resolved with the user before or during implementation:
 - Reviewed commit: `98944e6`
 - Fix decision: Fix all confirmed findings
 - Fix commits: `167f3f7`
+
+# Handoff: ticket #16 (agent link and machine view)
+
+- Branch: `feat/share-link`
+- Fixed point: `cb6372d` (docs(handoff): record share link review)
+- Spec: #14 (GitHub issue, section "Machine view", and "Writing the link" for the copy item)
+- Ticket: #16. The commit closes it and the spec with `Closes #16` and `Closes #14`; both sub-issues
+  of #14 (#15, #16) are then done.
+
+## Work
+
+- `src/share-link.js`: `machineOutput({email, name, problems, missing, mismatch})` returns
+  `{to, subject, body, name, complete, problems}`; `formatMachine(output, 'json' | 'text')` writes it.
+  `texts.partly` holds the "Some parts of this link could not be restored: " line, shared by the form
+  notice and the machine view.
+- `src/app.js`: `openShareLink` is split into decoding and `applyShareLink(decoded, name)`, which
+  returns `{applied, problems}`. `?view=json` / `?view=text` runs `showMachineView`, which applies the
+  link to the hidden form (no storage or address writes) and replaces the body with `<pre id="machineView">`.
+  Copy JSON link (`#copyAgentLink`) shares `copyShareLink(agent)` with Copy share link.
+- `src/index.html`: the new copy menu item. `translations/ru.json`: 2 new strings.
+- Tests: `tests/share-link.test.mjs` (12 new tests), `tests/optional-fields.browser.py` (9 new tests),
+  `tests/README.md`.
+
+## Decisions
+
+Resolved with the user during implementation:
+
+- Spec open question: without a share link in the URL, the machine view shows an empty email
+  (`to: []`, empty subject and body), `complete: false` and the problem "The address holds no share link."
+- `problems` are English strings in both formats, whatever the interface language.
+- Text format: when there are problems, a `Problems:` line and one `- <problem>` line each; then
+  `To: <addresses joined by ", ">`, `Subject: …`, an empty line and the body.
+- JSON is indented by two spaces.
+- Template mismatch warning: the stored subject and body are compared with what the current template
+  generates from the restored fields; not compared when the link carries manual edits. The name never
+  counts: the comparison renders with `{{name}}` when the stored email holds it, otherwise with no name.
+- The menu item and its status never mention agents: EN "Copy JSON link" / "JSON link copied. …",
+  RU «Копировать ссылку JSON» / «Ссылка JSON скопирована. …».
+- Tests: Node seam (`machineOutput`, `formatMachine`) and browser seam (built page), confirmed by the user;
+  the full suite runs at the end (repository `/implement` rule chosen over change-scoped checks).
+
+## Deviations from the spec and the plan
+
+- The spec and the ticket name the item "Copy agent link"; it is "Copy JSON link" (user's choice). Code
+  identifiers keep the glossary term (`copyAgentLink`, `agent_link`).
+- The plan foresaw extracting the email generation out of `render()`; not needed: the machine view
+  compares with the hidden form's own subject and body after the link is applied.
+- `complete` follows the spec literally: link reading errors and the mismatch warning alone do not make
+  it false; a link that could not be read has no recipients, so it is incomplete anyway.
+- A required `name` field counts as empty when the reading browser has no saved name.
+- Template notes (`templateUpdated`, `typeRemoved`) are not in `problems`; the mismatch warning covers a
+  changed template.
+- Any `view` value other than `json` and `text` opens the form.
+- The existing `texts` node test is extended with `partly`.
+
+## Risks for the reviewer
+
+- `showMachineView` sets the hidden name input and adds `name` to the touched fields; check that nothing
+  saves preferences in the machine view (no events fire; a browser test checks storage).
+- The leftover-variable check uses the form's send check pattern `\{\{[^{}]+\}\}`; a saved name that
+  itself contains `{{…}}` would be reported.
+- The text view of an empty email ends with `Subject: `, an empty line and an empty body.
+
+## Checks
+
+- `node scripts/build.mjs` (src/, translations): passed, no warnings, 139 translations.
+- `node --test` (all node tests): 186/186 passed.
+- `tests/optional-fields.browser.py` (built page): 70/70 passed (61 earlier + 9 new). Python Playwright
+  1.63.0 was installed into a scratch virtual environment for the run.
+- New tests that passed at once were shown red by temporary mutations of the code.
+- No formatter or linter is configured in the repository.
+
+## Suggested skills
+
+`code-review`, `review-feedback`, `code-quality`, `investigation`.

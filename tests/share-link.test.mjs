@@ -331,7 +331,7 @@ test('openTemplate reports invalid text or a built-in marker of a type that no l
   assert.deepEqual(plain(shareLink.openTemplate({key: 'removedType', builtin: '0123abcd'}, builtins)), {problem: {part: 'template'}});
 });
 
-test('texts holds the English notices for unreadable links and template notes, and the names of link parts', () => {
+test('texts holds the English notices for unreadable links and template notes, the names of link parts and the partial restore line', () => {
   assert.deepEqual(plain(shareLink.texts), {
     unreadable: {
       link: 'This link is damaged or incomplete and could not be opened.',
@@ -344,5 +344,102 @@ test('texts holds the English notices for unreadable links and template notes, a
     },
     parts: {template: 'template', fields: 'field values', edits: 'manual edits', recipients: 'recipients', email: 'generated email'},
     field: 'field “{key}”',
+    partly: 'Some parts of this link could not be restored: ',
   });
+});
+
+const storedEmail = {to: ['support@example.com'], subject: 'Late block', body: 'Hello.\n\nThank you,\n{{name}}'};
+
+test('machineOutput returns the stored email with the saved name filled in and marks a ready email complete', () => {
+  assert.deepEqual(plain(shareLink.machineOutput({email: storedEmail, name: 'Ann Lee'})), {
+    to: ['support@example.com'], subject: 'Late block', body: 'Hello.\n\nThank you,\nAnn Lee', name: 'Ann Lee', complete: true, problems: [],
+  });
+});
+
+test('machineOutput keeps the name placeholder and an empty name without a saved name, and the placeholder does not make it incomplete', () => {
+  assert.deepEqual(plain(shareLink.machineOutput({email: storedEmail, name: ''})), {
+    to: ['support@example.com'], subject: 'Late block', body: 'Hello.\n\nThank you,\n{{name}}', name: '', complete: true, problems: [],
+  });
+});
+
+test('machineOutput lists each empty required field and marks the email incomplete', () => {
+  const output = plain(shareLink.machineOutput({email: storedEmail, name: 'Ann', missing: ['date', 'route_id']}));
+  assert.equal(output.complete, false);
+  assert.deepEqual(output.problems, ['Required field “date” is empty.', 'Required field “route_id” is empty.']);
+});
+
+test('machineOutput lists template variables left in the email other than the name placeholder, once each, and marks it incomplete', () => {
+  const email = {...storedEmail, subject: 'Late {{route_id}}', body: 'On {{weekday}} and {{ weekday }}, {{route_id}}.\n{{name}}'};
+  const output = plain(shareLink.machineOutput({email, name: ''}));
+  assert.equal(output.complete, false);
+  assert.deepEqual(output.problems, ['The email still contains template variables: {{route_id}}, {{weekday}}, {{ weekday }}.']);
+});
+
+test('machineOutput reports an email without recipients and marks it incomplete', () => {
+  const output = plain(shareLink.machineOutput({email: {...storedEmail, to: []}, name: 'Ann'}));
+  assert.equal(output.complete, false);
+  assert.deepEqual(output.to, []);
+  assert.deepEqual(output.problems, ['No recipient is selected.']);
+});
+
+test('machineOutput warns when the stored email differs from the current template, which alone keeps it complete', () => {
+  const output = plain(shareLink.machineOutput({email: storedEmail, name: 'Ann', mismatch: true}));
+  assert.equal(output.complete, true);
+  assert.deepEqual(output.problems, ['The stored email differs from what the current template generates.']);
+});
+
+test('machineOutput of a link that could not be read is an empty incomplete email with the reading error first', () => {
+  assert.deepEqual(plain(shareLink.machineOutput({problems: [{part: 'version', version: '2'}], name: 'Ann'})), {
+    to: [], subject: '', body: '', name: 'Ann', complete: false,
+    problems: ['This link was made by an unknown version of the page and could not be opened.', 'No recipient is selected.'],
+  });
+});
+
+test('machineOutput names the parts of a link that could not be restored in one problem, as the form notice does', () => {
+  const output = plain(shareLink.machineOutput({email: storedEmail, name: 'Ann', problems: [{part: 'template'}, {part: 'field', key: 'date'}, {part: 'edits'}]}));
+  assert.equal(output.complete, true);
+  assert.deepEqual(output.problems, ['Some parts of this link could not be restored: template, field “date”, manual edits']);
+});
+
+test('machineOutput of an address without a share link is an empty incomplete email that says so', () => {
+  assert.deepEqual(plain(shareLink.machineOutput({problems: [{part: 'none'}]})), {
+    to: [], subject: '', body: '', name: '', complete: false,
+    problems: ['The address holds no share link.', 'No recipient is selected.'],
+  });
+});
+
+const machine = {to: ['a@example.com', 'b@example.com'], subject: 'Late block', body: 'Hello.\n\nThank you,\nAnn', name: 'Ann', complete: false, problems: ['Required field “date” is empty.', 'No recipient is selected.']};
+
+test('formatMachine json writes the output as JSON indented by two spaces, in the key order of the output', () => {
+  assert.equal(shareLink.formatMachine(machine, 'json'), `{
+  "to": [
+    "a@example.com",
+    "b@example.com"
+  ],
+  "subject": "Late block",
+  "body": "Hello.\\n\\nThank you,\\nAnn",
+  "name": "Ann",
+  "complete": false,
+  "problems": [
+    "Required field “date” is empty.",
+    "No recipient is selected."
+  ]
+}`);
+});
+
+test('formatMachine text writes a Problems list, the To and Subject lines, an empty line and the body', () => {
+  assert.equal(shareLink.formatMachine(machine, 'text'), [
+    'Problems:',
+    '- Required field “date” is empty.',
+    '- No recipient is selected.',
+    'To: a@example.com, b@example.com',
+    'Subject: Late block',
+    '',
+    'Hello.\n\nThank you,\nAnn',
+  ].join('\n'));
+});
+
+test('formatMachine text has no Problems line when there are no problems', () => {
+  assert.equal(shareLink.formatMachine({...machine, complete: true, problems: []}, 'text'),
+    'To: a@example.com, b@example.com\nSubject: Late block\n\nHello.\n\nThank you,\nAnn');
 });
