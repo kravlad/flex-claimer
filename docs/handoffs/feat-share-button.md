@@ -70,3 +70,10 @@ Share button in the "Your email" card, between "Create email" and the "Copy" men
 ## Suggested skills
 
 `code-review`, `review-feedback`, `code-quality`, `tdd`.
+
+## Review
+- Branch: `feat/share-button`
+- Fixed point: `49688a8`
+- Reviewed commit: `b8e247a`
+- Fix decision: Fix all confirmed findings
+- Fix commits: `9af2035`
