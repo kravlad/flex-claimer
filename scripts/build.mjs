@@ -12,6 +12,10 @@
 //     stationLabel      appended as "<stationLabel> <station>" when the template has no {{station}}
 //     detailsLabel      appended above the details when the template has no {{details}}
 //     signoff           appended (followed by the name) when the template has no {{name}}
+//   shortLinks — short links made by outside link shorteners (see src/short-link.js):
+//     lifetimeDays      days a short link lives where the shortener supports a lifetime, or null for none
+//     shorteners        the shorteners in the order they are asked, each with `name` (shown to the driver),
+//                       `api` ("spoo" or "isgd") and `url` (the address of its API)
 //
 // translations/ru.json — Russian UI translations. English is the default language; keys are the English UI strings.
 //   The build warns about each UI text of the page that has no translation (see scripts/ui-strings.mjs).
@@ -44,10 +48,10 @@ const optionalFields = ['group'];
 const emailTextKeys = ['overnight', 'endingAt', 'stationLabel', 'detailsLabel', 'signoff'];
 
 // Load the same scripts the page uses, so templates are checked by the page's own rules and the share link
-// texts can be checked for translations.
-const context = vm.createContext({});
+// and short link texts can be checked for translations.
+const context = vm.createContext({URL});
 context.window = context;
-for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/share-link.js']) {
+for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/share-link.js', 'src/short-link.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, {filename: file});
 }
 const {check} = context.FlexTemplating;
@@ -73,6 +77,7 @@ function checkConfig(config) {
   for (const key of emailTextKeys) {
     if (typeof config.emailText?.[key] !== 'string' || !config.emailText[key]) errors.push(`config.json: emailText.${key} must be a non-empty string`);
   }
+  errors.push(...context.FlexShortLink.checkConfig(config.shortLinks));
 }
 
 function checkTranslations(ru) {
@@ -138,11 +143,11 @@ const untranslatedGroups = new Set(Object.values(templates).map(template => temp
 for (const group of untranslatedGroups) warnings.push(`group "${group}" has no Russian translation in translations/ru.json`);
 
 // The page's UI texts (see scripts/ui-strings.mjs): the markup of src/index.html, the literals the page scripts
-// translate and the share link texts.
+// translate, the share link texts and the short link texts.
 if (ru) {
   const scripts = fs.readdirSync(path.join(root, 'src')).filter(file => file.endsWith('.js'))
     .map(file => fs.readFileSync(path.join(root, 'src', file), 'utf8'));
-  const uiStrings = [...htmlStrings(fs.readFileSync(sourceFile, 'utf8')), ...scripts.flatMap(callStrings), ...tableStrings(context.FlexShareLink.texts)];
+  const uiStrings = [...htmlStrings(fs.readFileSync(sourceFile, 'utf8')), ...scripts.flatMap(callStrings), ...tableStrings(context.FlexShareLink.texts), ...tableStrings(context.FlexShortLink.texts)];
   for (const text of missingTranslations(uiStrings, ru)) warnings.push(`UI text "${text}" has no Russian translation in translations/ru.json`);
 }
 

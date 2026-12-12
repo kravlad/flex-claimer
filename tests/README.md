@@ -19,8 +19,14 @@ compressed and uncompressed encoding, versions, damaged and partially valid link
 notice texts, and the machine view of a link: what it reads from a link and the
 templates (template choice, field defaults, missing fields, the mismatch warning and
 the removed type note), `complete` and `problems`, and its
-JSON and text formatting), without
-installing npm dependencies.
+JSON and text formatting), and the short link module tests (`short-link.test.mjs`:
+each shortener's request and answer with a fake `fetch` and clock (the URL encoding of the
+long link, the spoo.me expiry from the lifetime, service errors read before the HTTP status,
+HTTP errors, unreadable answers and network errors), walking the list of shorteners
+(the first success wins, each failure moves on, all fail with every reason), the in-memory
+cache (a repeated or concurrent call for the same link makes one request, a failure is not
+kept), the status texts with and without translation, and the check of the `shortLinks`
+section of `config.json`), without installing npm dependencies.
 
 Browser checks use Python 3 and Playwright. Install Playwright in a virtual
 environment (`python -m pip install playwright`) and provide Chromium: the runner
@@ -56,5 +62,14 @@ saved name and problems, empty required fields (a required name without a saved 
 is not empty), missing recipients, damaged or missing links, a changed template, a removed issue type, an
 unknown view, no form and no saving while a link is read, and Copy JSON link and
 Copy text link (each including the Russian manual fallback); copied links keep only their own view from
-the page's query. Template syntax is documented in
+the page's query. Short links are checked with the shorteners' endpoints answered by
+`page.route`, so no test reaches a real service (a request to a shortener that a test does
+not answer fails): each of the three short copy items sends the long link of its kind to
+spoo.me and copies the short link it returns, with the lifetime in its status, falls back
+to is.gd (named in the status, with the permanent-link warning) when spoo.me fails and asks
+no other shortener, shows every reason and copies nothing when all fail, shows the waiting
+status while the request runs, makes no new request for a repeated copy of an unchanged
+draft but one after an edit, and the long link items make no outside request; the labels
+and statuses are checked in Russian (a language switch translates a status again) and the
+manual fallback offers the short link in the dialog. Template syntax is documented in
 [template-fields.md](../docs/template-fields.md). It generates no email and sends nothing.

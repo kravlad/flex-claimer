@@ -2,8 +2,10 @@
 import json
 import re
 import shutil
+import time
 import unittest
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -11,6 +13,54 @@ ROOT = Path(__file__).resolve().parents[1]
 URL = 'http://flex-claimer.test/'
 STORAGE_KEY = 'flex-claimer.preferences.v1'
 FIELDS = ['date', 'start', 'end', 'station', 'name', 'details']
+# The link shorteners the page may ask; no test may reach the real ones (see watch_network).
+SHORTENER_HOSTS = ('spoo.me', 'is.gd', 'v.gd')
+CORS_HEADERS = {'Access-Control-Allow-Origin': '*'}
+
+
+class FakeShorteners:
+    """Answers the endpoints of the given shorteners on one page as the real services do, and records each request.
+
+    answers maps a host to (HTTP status, JSON body). Every answer allows any origin (Access-Control-Allow-Origin: *), as
+    the real services do. The CORS preflight of spoo.me's JSON POST (an OPTIONS request for its Content-Type header)
+    never reaches a route handler: Playwright answers the preflight of an intercepted cross-origin request itself (and
+    adds the CORS headers to a fulfilled answer that lacks them), so the handler only sees the POST; the explicit
+    header keeps the fake the same as the real service without depending on that. A host in hold is not answered
+    until release() is called, so a test can look at the page while the request is pending. requests holds each
+    answered request: host, method, url and post body."""
+
+    def __init__(self, page, answers, hold=()):
+        self.page, self.answers, self.hold = page, answers, set(hold)
+        self.requests, self.held = [], []
+        for host in answers:
+            page.route(f'https://{host}/**', self.handle)
+
+    def handle(self, route):
+        request = route.request
+        host = urlsplit(request.url).hostname
+        self.requests.append({'host': host, 'method': request.method, 'url': request.url, 'body': request.post_data})
+        if host in self.hold:
+            self.held.append((route, host))
+        else:
+            self.answer(route, host)
+
+    def answer(self, route, host):
+        status, body = self.answers[host]
+        route.fulfill(status=status, headers=CORS_HEADERS, content_type='application/json', body=json.dumps(body))
+
+    def wait_until_held(self):
+        """Waits until a request is held, for about two seconds."""
+        for _ in range(100):
+            if self.held:
+                return
+            self.page.wait_for_timeout(20)
+        raise AssertionError('no request was held')
+
+    def release(self):
+        """Answers every held request."""
+        held, self.held = self.held, []
+        for route, host in held:
+            self.answer(route, host)
 
 
 class OptionalFieldsTests(unittest.TestCase):
@@ -33,6 +83,8 @@ class OptionalFieldsTests(unittest.TestCase):
         self.context = self.browser.new_context(viewport={'width': 1200, 'height': 900})
         self.page = self.context.new_page()
         self.errors = []
+        self.outside_requests = []
+        self.watch_network(self.page)
         self.page.on('pageerror', lambda error: self.errors.append(str(error)))
         self.page.on('dialog', lambda dialog: dialog.accept())
         self.serve(self.page)
@@ -46,6 +98,15 @@ class OptionalFieldsTests(unittest.TestCase):
     def tearDown(self):
         self.context.close()
         self.assertEqual(self.errors, [])
+
+    def watch_network(self, page):
+        """Records each request the page makes outside the served page, and aborts every request to a link shortener
+        that a test has not answered itself, so a test that forgets its own route fails instead of calling the service.
+        The abort is a route of the page's context; a route of the page, such as FakeShorteners installs, is used first."""
+        for host in SHORTENER_HOSTS:
+            page.context.route(f'https://{host}/**', lambda route: route.abort())
+        page.on('request', lambda request: request.url.startswith('http') and not request.url.startswith(URL)
+                and self.outside_requests.append((request.method, request.url)))
 
     def serve(self, page):
         """Serves the built page at URL, also with a query, so share links of any form open."""
@@ -82,7 +143,7 @@ class OptionalFieldsTests(unittest.TestCase):
         self.assertEqual(self.page.locator('#templateSubject').input_value(), subject)
 
     # Copy menu items that sit under More instead of on the top level of the menu.
-    COPY_MORE_ITEMS = ('copyOneLine', 'copyJson', 'copyAgentLink', 'copyTextLink')
+    COPY_MORE_ITEMS = ('copyOneLine', 'copyJson', 'copyAgentLink', 'copyShortAgentLink', 'copyTextLink', 'copyShortTextLink')
 
     def copy_action(self, action, page=None):
         """Open the Copy menu, expand More when the given action button (an element id) sits under it, and select it.
@@ -941,15 +1002,15 @@ class OptionalFieldsTests(unittest.TestCase):
         """Texts of the visible items of the open Copy menu, in the order they appear."""
         return self.page.locator('#copyMenu button:visible').all_inner_texts()
 
-    def test_copy_menu_lists_text_and_share_link_then_more_which_holds_the_other_copies(self):
+    def test_copy_menu_lists_text_and_the_share_links_then_more_which_holds_the_other_copies(self):
         self.page.locator('#copyMenu > summary').click()
-        self.assertEqual(self.visible_copy_items(), ['Copy text', 'Copy share link', 'More'])
-        for item in ['copyOneLine', 'copyJson', 'copyAgentLink', 'copyTextLink']:
+        self.assertEqual(self.visible_copy_items(), ['Copy text', 'Copy share link', 'Copy short share link', 'More'])
+        for item in ['copyOneLine', 'copyJson', 'copyAgentLink', 'copyShortAgentLink', 'copyTextLink', 'copyShortTextLink']:
             self.assertFalse(self.page.locator(f'#{item}').is_visible())
         self.page.locator('#copyMore').click()
         self.assertEqual(self.visible_copy_items(), [
-            'Copy text', 'Copy share link', 'More', 'Copy as one line', 'Copy as JSON object', 'Copy JSON link',
-            'Copy text link'])
+            'Copy text', 'Copy share link', 'Copy short share link', 'More', 'Copy as one line', 'Copy as JSON object',
+            'Copy JSON link', 'Copy short JSON link', 'Copy text link', 'Copy short text link'])
 
     def test_more_is_collapsed_on_every_opening_and_toggles_by_click_enter_and_space(self):
         toggle = self.page.locator('#copyMenu > summary')
@@ -1018,9 +1079,12 @@ class OptionalFieldsTests(unittest.TestCase):
         for width in [900, 375, 320]:
             with self.subTest(width=width):
                 self.page.set_viewport_size({'width': width, 'height': 812})
+                # The menu opens upward from the Copy button, so the page is scrolled to put the button at the bottom edge:
+                # the open menu with all its items is about 520px high and fits the viewport from there.
+                self.page.locator('#copyMenu').evaluate('el => el.scrollIntoView({block: "end"})')
                 boxes = [self.page.locator(f'#{item}').bounding_box()
-                         for item in ['copy', 'copyShareLink', 'copyMore', 'copyOneLine', 'copyJson', 'copyAgentLink',
-                                     'copyTextLink']]
+                         for item in ['copy', 'copyShareLink', 'copyShortShareLink', 'copyMore', 'copyOneLine', 'copyJson',
+                                     'copyAgentLink', 'copyShortAgentLink', 'copyTextLink', 'copyShortTextLink']]
                 self.assertEqual(len({box['x'] for box in boxes}), 1)
                 self.assertEqual(len({box['width'] for box in boxes}), 1)
                 for upper, lower in zip(boxes, boxes[1:]):
@@ -1045,7 +1109,7 @@ class OptionalFieldsTests(unittest.TestCase):
         self.assertTrue(toggle.evaluate('el => el === document.activeElement'))
         toggle.press('Space')
         self.assertTrue(self.page.locator('#copy').is_visible())
-        for _ in range(4):
+        for _ in range(5):
             self.page.keyboard.press('Tab')
         self.assertTrue(self.page.locator('.help > summary').evaluate('el => el === document.activeElement'))
         self.page.keyboard.press('Escape')
@@ -1184,6 +1248,7 @@ class OptionalFieldsTests(unittest.TestCase):
         page = context.new_page()
         page.on('pageerror', lambda error: self.errors.append(str(error)))
         page.on('dialog', lambda dialog: dialog.accept())
+        self.watch_network(page)
         self.serve(page)
         if preferences is not None:
             page.goto(URL)
@@ -1531,6 +1596,219 @@ class OptionalFieldsTests(unittest.TestCase):
                 self.assertEqual(self.page.locator(f'#{action}').text_content(), label)
                 self.assertEqual(self.page.locator('#error').inner_text(), '')
                 self.assertEqual(read_view(self.machine_view(self.new_page(), copied)), opened)
+
+    # Each kind of short link: the menu item of its long link, its short item, its label and its status for spoo.me.
+    SHORT_LINKS = [
+        ('share', 'copyShareLink', 'copyShortShareLink', 'Copy short share link', 'Short share link copied.'),
+        ('agent', 'copyAgentLink', 'copyShortAgentLink', 'Copy short JSON link', 'Short JSON link copied.'),
+        ('text', 'copyTextLink', 'copyShortTextLink', 'Copy short text link', 'Short text link copied.'),
+    ]
+
+    # The query of the link of each kind: only its own view.
+    QUERIES = {'share': '', 'agent': '?view=json', 'text': '?view=text'}
+
+    def stub_clipboard(self, page=None):
+        """Replaces the clipboard of the page with one that keeps the last copied text in window.testCopied."""
+        (page or self.page).evaluate('''Object.defineProperty(navigator, 'clipboard', {
+          configurable: true, value: {writeText: async text => {window.testCopied = text;}}
+        });''')
+
+    def copied_by(self, action):
+        """Selects a copy menu item that copies a link and returns the text it put on the clipboard."""
+        self.page.evaluate('window.testCopied = undefined')
+        self.copy_action(action)
+        self.page.wait_for_function('window.testCopied !== undefined')
+        return self.page.evaluate('window.testCopied')
+
+    def test_each_short_copy_sends_the_long_link_of_its_kind_to_spoo_and_copies_the_short_link_it_returns(self):
+        self.stub_clipboard()
+        self.page.locator('#body').fill('Manual draft')
+        for kind, long_action, short_action, label, copied in self.SHORT_LINKS:
+            with self.subTest(kind=kind):
+                long_link = self.copied_by(long_action)
+                fake = FakeShorteners(self.page, {'spoo.me': (200, {'short_url': f'https://spoo.me/{kind}'})})
+                self.outside_requests.clear()
+                before = int(time.time())
+                short_link = self.copied_by(short_action)
+                after = int(time.time())
+                self.assertEqual(short_link, f'https://spoo.me/{kind}')
+                self.assertEqual(self.page.locator(f'#{short_action}').text_content(), label)
+                self.assertEqual([(request['method'], request['url']) for request in fake.requests],
+                                 [('POST', 'https://spoo.me/api/v1/shorten')])
+                self.assertEqual(self.outside_requests, [('POST', 'https://spoo.me/api/v1/shorten')])
+                sent = json.loads(fake.requests[0]['body'])
+                self.assertEqual(sorted(sent), ['expire_after', 'long_url'])
+                self.assertEqual(sent['long_url'], long_link)
+                self.assertEqual(long_link, URL + self.QUERIES[kind] + self.page.evaluate('location.hash'))
+                self.assertTrue(before + 30 * 86400 - 60 <= sent['expire_after'] <= after + 30 * 86400 + 60)
+                self.assertEqual(self.page.locator('#actionStatus').inner_text(),
+                                 f'{copied} The data you entered was sent to the link shortener spoo.me. The link expires in 30 days.')
+                self.assertEqual(self.page.locator('#error').inner_text(), '')
+
+    def test_a_short_copy_falls_back_to_is_gd_when_spoo_fails_and_asks_no_other_shortener(self):
+        self.stub_clipboard()
+        self.page.locator('#body').fill('Manual draft')
+        spoo_error = (429, {'error': 'Rate limit exceeded', 'code': 'RATE_LIMIT'})
+        for kind, long_action, short_action, label, copied in self.SHORT_LINKS:
+            with self.subTest(kind=kind):
+                long_link = self.copied_by(long_action)
+                fake = FakeShorteners(self.page, {'spoo.me': spoo_error, 'is.gd': (200, {'shorturl': f'https://is.gd/{kind}'})})
+                self.outside_requests.clear()
+                self.assertEqual(self.copied_by(short_action), f'https://is.gd/{kind}')
+                self.assertEqual([(request['host'], request['method']) for request in fake.requests],
+                                 [('spoo.me', 'POST'), ('is.gd', 'GET')])
+                self.assertEqual([url for _, url in self.outside_requests if 'v.gd' in url], [])
+                self.assertEqual(len(self.outside_requests), 2)
+                query = urlsplit(fake.requests[1]['url']).query
+                # The long link travels as one URL-encoded parameter: its # and ? are escaped and no & of it splits the query.
+                self.assertEqual(parse_qs(query), {'format': ['json'], 'url': [long_link]})
+                self.assertEqual(query.count('&'), 1)
+                self.assertIn('%23', query)
+                self.assertNotIn('#', query)
+                self.assertEqual(self.page.locator('#actionStatus').inner_text(),
+                                 f'{copied} The data you entered was sent to the link shortener is.gd. '
+                                 'The link never expires and cannot be deleted.')
+
+    def test_a_short_copy_names_every_reason_and_copies_nothing_when_all_shorteners_fail(self):
+        self.stub_clipboard()
+        self.page.locator('#body').fill('Manual draft')
+        dialogs = []
+        self.page.on('dialog', lambda dialog: dialogs.append(dialog.message))
+        reasons = ('No short link was made, so nothing was copied: spoo.me: the service refused the link: Rate limit exceeded; '
+                   'is.gd: the service refused the link: Please try again later; '
+                   'v.gd: the service answered with HTTP error 503')
+        for kind, long_action, short_action, label, copied in self.SHORT_LINKS:
+            with self.subTest(kind=kind):
+                FakeShorteners(self.page, {
+                    'spoo.me': (429, {'error': 'Rate limit exceeded', 'code': 'RATE_LIMIT'}),
+                    'is.gd': (400, {'errorcode': 3, 'errormessage': 'Please try again later'}),
+                    'v.gd': (503, {})})
+                self.page.evaluate('window.testCopied = undefined')
+                self.copy_action(short_action)
+                expect(self.page.locator('#actionStatus')).to_have_text(reasons)
+                self.assertIsNone(self.page.evaluate('window.testCopied'))
+                self.assertEqual(dialogs, [])
+                self.assertEqual(self.page.locator('#error').inner_text(), '')
+                # The long link of the same kind can still be copied.
+                self.assertEqual(self.copied_by(long_action), URL + self.QUERIES[kind] + self.page.evaluate('location.hash'))
+
+    def test_a_short_copy_shows_that_it_is_waiting_until_a_shortener_answers(self):
+        self.stub_clipboard()
+        fake = FakeShorteners(self.page, {'spoo.me': (200, {'short_url': 'https://spoo.me/Ab1'})}, hold=['spoo.me'])
+        self.page.evaluate('window.testCopied = undefined')
+        self.copy_action('copyShortShareLink')
+        expect(self.page.locator('#actionStatus')).to_have_text('Making a short link…')
+        fake.wait_until_held()
+        self.assertEqual(self.page.locator('#actionStatus').inner_text(), 'Making a short link…')
+        self.assertIsNone(self.page.evaluate('window.testCopied'))
+        fake.release()
+        self.page.wait_for_function('window.testCopied !== undefined')
+        expect(self.page.locator('#actionStatus')).to_have_text(
+            'Short share link copied. The data you entered was sent to the link shortener spoo.me. The link expires in 30 days.')
+
+    def test_a_repeated_short_copy_of_an_unchanged_draft_makes_no_new_request_but_an_edited_draft_does(self):
+        self.stub_clipboard()
+        self.page.locator('#body').fill('Manual draft')
+        fake = FakeShorteners(self.page, {'spoo.me': (200, {'short_url': 'https://spoo.me/first'})})
+        self.assertEqual(self.copied_by('copyShortShareLink'), 'https://spoo.me/first')
+        self.assertEqual(self.copied_by('copyShortShareLink'), 'https://spoo.me/first')
+        self.assertEqual(len(fake.requests), 1)
+        self.assertEqual(self.page.locator('#actionStatus').inner_text(),
+                         'Short share link copied. The data you entered was sent to the link shortener spoo.me. The link expires in 30 days.')
+        self.page.locator('#body').fill('Edited draft')
+        fake = FakeShorteners(self.page, {'spoo.me': (200, {'short_url': 'https://spoo.me/second'})})
+        self.assertEqual(self.copied_by('copyShortShareLink'), 'https://spoo.me/second')
+        self.assertEqual(len(fake.requests), 1)
+        self.assertEqual(self.copied_by('copyShortShareLink'), 'https://spoo.me/second')
+        self.assertEqual(len(fake.requests), 1)
+
+    def test_the_long_link_items_make_no_outside_request(self):
+        self.stub_clipboard()
+        for action in ['copyShareLink', 'copyAgentLink', 'copyTextLink']:
+            with self.subTest(action=action):
+                self.copied_by(action)
+                self.assertEqual(self.outside_requests, [])
+
+    def test_short_copies_are_translated_into_russian_and_their_status_follows_a_language_switch(self):
+        self.stub_clipboard()
+        self.page.locator('#language').select_option('ru')
+        # Each kind: its Russian label and its Russian status after a copy through spoo.me.
+        for kind, long_action, short_action, label, copied in self.SHORT_LINKS:
+            russian_label, russian_copied = {
+                'share': ('Копировать короткую ссылку', 'Короткая ссылка скопирована.'),
+                'agent': ('Копировать короткую ссылку JSON', 'Короткая ссылка JSON скопирована.'),
+                'text': ('Копировать короткую ссылку на текст', 'Короткая ссылка на текст скопирована.')}[kind]
+            with self.subTest(kind=kind):
+                FakeShorteners(self.page, {'spoo.me': (200, {'short_url': f'https://spoo.me/{kind}'})})
+                self.page.locator('#copyMenu > summary').click()
+                if short_action in self.COPY_MORE_ITEMS:
+                    self.page.locator('#copyMore').click()
+                self.assertEqual(self.page.locator(f'#{short_action}').inner_text(), russian_label)
+                self.page.locator(f'#{short_action}').click()
+                expect(self.page.locator('#actionStatus')).to_have_text(
+                    f'{russian_copied} Введённые тобой данные отправлены сервису сокращения ссылок spoo.me. '
+                    'Ссылка перестанет работать через 30 дн.')
+        # A switch back to English translates the status of the last copy again, and a status of is.gd names no lifetime.
+        self.page.locator('#language').select_option('en')
+        expect(self.page.locator('#actionStatus')).to_have_text(
+            'Short text link copied. The data you entered was sent to the link shortener spoo.me. The link expires in 30 days.')
+        self.page.locator('#language').select_option('ru')
+        FakeShorteners(self.page, {'spoo.me': (500, {}), 'is.gd': (200, {'shorturl': 'https://is.gd/R709K6'})})
+        self.page.locator('#body').fill('Edited draft')
+        self.copy_action('copyShortShareLink')
+        expect(self.page.locator('#actionStatus')).to_have_text(
+            'Короткая ссылка скопирована. Введённые тобой данные отправлены сервису сокращения ссылок is.gd. '
+            'Срок у ссылки не ограничен, удалить её нельзя.')
+
+    def test_the_waiting_and_failure_statuses_of_a_short_copy_are_translated_and_follow_a_language_switch(self):
+        self.stub_clipboard()
+        self.page.locator('#body').fill('Manual draft')
+        fake = FakeShorteners(self.page, {'spoo.me': (200, {'short_url': 'https://spoo.me/Ab1'})}, hold=['spoo.me'])
+        self.page.locator('#language').select_option('ru')
+        self.copy_action('copyShortShareLink')
+        fake.wait_until_held()
+        expect(self.page.locator('#actionStatus')).to_have_text('Создаю короткую ссылку…')
+        self.page.locator('#language').select_option('en')
+        expect(self.page.locator('#actionStatus')).to_have_text('Making a short link…')
+        fake.release()
+        expect(self.page.locator('#actionStatus')).to_have_text(
+            'Short share link copied. The data you entered was sent to the link shortener spoo.me. The link expires in 30 days.')
+        FakeShorteners(self.page, {
+            'spoo.me': (429, {'error': 'Rate limit exceeded', 'code': 'RATE_LIMIT'}),
+            'is.gd': (400, {'errorcode': 3, 'errormessage': 'Please try again later'}),
+            'v.gd': (503, {})})
+        self.page.locator('#body').fill('Edited draft')
+        self.page.evaluate('window.testCopied = undefined')
+        self.copy_action('copyShortTextLink')
+        expect(self.page.locator('#actionStatus')).to_have_text(
+            'No short link was made, so nothing was copied: spoo.me: the service refused the link: Rate limit exceeded; '
+            'is.gd: the service refused the link: Please try again later; v.gd: the service answered with HTTP error 503')
+        self.page.locator('#language').select_option('ru')
+        expect(self.page.locator('#actionStatus')).to_have_text(
+            'Короткая ссылка не создана, поэтому ничего не скопировано: spoo.me: сервис отклонил ссылку: Rate limit exceeded; '
+            'is.gd: сервис отклонил ссылку: Please try again later; v.gd: сервис ответил ошибкой HTTP 503')
+        self.assertIsNone(self.page.evaluate('window.testCopied'))
+
+    def test_a_short_copy_offers_the_short_link_in_a_dialog_when_both_clipboard_methods_fail(self):
+        self.page.locator('#language').select_option('ru')
+        for kind, long_action, short_action, label, copied in self.SHORT_LINKS:
+            with self.subTest(kind=kind):
+                FakeShorteners(self.page, {'spoo.me': (200, {'short_url': f'https://spoo.me/{kind}'})})
+                self.page.evaluate('''Object.defineProperty(navigator, 'clipboard', {configurable: true, value: undefined});
+                document.execCommand = () => false;
+                window.testPromptText = undefined;
+                window.prompt = (message, text) => {window.testPromptMessage = message; window.testPromptText = text; return null;};''')
+                self.copy_action(short_action)
+                self.page.wait_for_function('window.testPromptText !== undefined')
+                self.assertEqual(self.page.evaluate('window.testPromptText'), f'https://spoo.me/{kind}')
+                self.assertEqual(self.page.evaluate('window.testPromptMessage'), 'Скопируй ссылку с помощью Ctrl/Cmd+C:')
+                expect(self.page.locator('#actionStatus')).to_have_text(
+                    'Автоматическое копирование недоступно. Скопируй ссылку из диалога. '
+                    'Введённые тобой данные отправлены сервису сокращения ссылок spoo.me. Ссылка перестанет работать через 30 дн.')
+        self.page.locator('#language').select_option('en')
+        expect(self.page.locator('#actionStatus')).to_have_text(
+            'Automatic copying is unavailable. Copy the link from the dialog. '
+            'The data you entered was sent to the link shortener spoo.me. The link expires in 30 days.')
 
     def test_copy_json_and_text_links_offer_the_link_in_russian_when_both_clipboard_methods_fail(self):
         self.page.locator('#language').select_option('ru')

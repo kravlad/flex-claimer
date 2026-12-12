@@ -15,5 +15,13 @@
     "stationLabel": "Station:",
     "detailsLabel": "Additional details:",
     "signoff": "Thank you,"
+  },
+  "shortLinks": {
+    "lifetimeDays": 30,
+    "shorteners": [
+      {"name": "spoo.me", "api": "spoo", "url": "https://spoo.me/api/v1/shorten"},
+      {"name": "is.gd", "api": "isgd", "url": "https://is.gd/create.php"},
+      {"name": "v.gd", "api": "isgd", "url": "https://v.gd/create.php"}
+    ]
   }
 }

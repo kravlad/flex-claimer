@@ -18,11 +18,18 @@
   const staticText = [...document.querySelectorAll('[data-i18n]')].map(el=>({el,source:el.textContent}));
   const translatedAttributes = [['data-i18n-placeholder','placeholder'],['data-i18n-aria','aria-label'],['data-i18n-title','title']]
     .flatMap(([selector,attribute])=>[...document.querySelectorAll(`[${selector}]`)].map(el=>({el,attribute,source:el.getAttribute(attribute)})));
+  // The text of each element set by setUiText or setUiTextBy: a function that makes it in the current language,
+  // called again on a language switch.
   const dynamicText = new Map();
   const t = text => language === 'ru' ? (russian[text] ?? text) : text;
   function setUiText(id,source,suffix='') {
-    dynamicText.set(id,{source,suffix});
-    $(id).textContent=t(source)+suffix;
+    setUiTextBy(id,()=>t(source)+suffix);
+  }
+  // Shows the text that `produce()` returns and calls it again on a language switch. For text that is put together
+  // from several translated parts (such as the short link status), which setUiText cannot translate as one source.
+  function setUiTextBy(id,produce) {
+    dynamicText.set(id,produce);
+    $(id).textContent=produce();
   }
   function applyLanguage() {
     document.documentElement.lang=language;
@@ -30,7 +37,7 @@
     $('language').value=language;
     for(const {el,source} of staticText)el.textContent=t(source);
     for(const {el,attribute,source} of translatedAttributes)el.setAttribute(attribute,t(source));
-    for(const [id,{source,suffix}] of dynamicText)$(id).textContent=t(source)+suffix;
+    for(const [id,produce] of dynamicText)$(id).textContent=produce();
     showLinkNotice();
   }
   const recipientRows = [{checkbox:'sendSupport',email:'emailSupport'},{checkbox:'sendJeff',email:'emailJeff'},{checkbox:'sendCustom',email:'emailCustom'}];
@@ -374,28 +381,52 @@
     });
   }
   $('share').addEventListener('click',shareEmailBody);
-  // The links the copy menu puts on the clipboard, by kind: the id of the menu item that copies it, the view the link
-  // opens (none: the form; json, text: the machine view of an agent link as JSON or plain text) and the status the page
-  // then shows (texts in share-link.js, checked for translations).
+  // The links the copy menu puts on the clipboard, by kind: the ids of the menu items that copy it (the long link and
+  // the short link made from it), the view the link opens (none: the form; json, text: the machine view of an agent
+  // link as JSON or plain text) and the status the page then shows for the long link (texts in share-link.js, checked
+  // for translations). The status of a short link comes from FlexShortLink.describe.
   const copiedLinks={
-    share:{button:'copyShareLink',status:linkTexts.copied.share},
-    agent:{button:'copyAgentLink',view:'json',status:linkTexts.copied.agent},
-    text:{button:'copyTextLink',view:'text',status:linkTexts.copied.text},
+    share:{button:'copyShareLink',shortButton:'copyShortShareLink',status:linkTexts.copied.share},
+    agent:{button:'copyAgentLink',shortButton:'copyShortAgentLink',view:'json',status:linkTexts.copied.agent},
+    text:{button:'copyTextLink',shortButton:'copyShortTextLink',view:'text',status:linkTexts.copied.text},
   };
+  // The link of the given kind of copiedLinks with the current draft: the page address with the draft in its fragment.
+  // The draft is written to the address first, once the opened link is processed. The page's own query (another view,
+  // tracking parameters) does not travel; a link carries only its own view.
+  async function draftLink(kind){
+    await shareLinkOpening;await writeShareLink();
+    const url=new URL(location.href);url.search='';
+    if(copiedLinks[kind].view)url.searchParams.set('view',copiedLinks[kind].view);
+    return url.href;
+  }
   // Copies the page address with the current draft as a link of the given kind of copiedLinks.
   // Unlike the email copies it does not check the draft: a share link may carry unfinished work.
   async function copyShareLink(kind){
-    const {view,status}=copiedLinks[kind];
     copyMenu.open=false;copyToggle.focus();
-    await shareLinkOpening;await writeShareLink();
-    // The page's own query (another view, tracking parameters) does not travel; a link carries only its own view.
-    const url=new URL(location.href);url.search='';
-    if(view)url.searchParams.set('view',view);
-    if(await writeClipboard(url.href)){setUiText('actionStatus',status);return;}
-    window.prompt(t('Copy this link using Ctrl/Cmd+C:'),url.href);
+    const link=await draftLink(kind);
+    if(await writeClipboard(link)){setUiText('actionStatus',copiedLinks[kind].status);return;}
+    window.prompt(t('Copy this link using Ctrl/Cmd+C:'),link);
     setUiText('actionStatus','Automatic copying is unavailable. Copy the link from the dialog.');
   }
   for(const [kind,{button}] of Object.entries(copiedLinks))$(button).addEventListener('click',()=>copyShareLink(kind));
+  // The link shorteners of config.json, made once at page start so the short links they made stay in page memory.
+  const shortLinks=FlexShortLink.create(config.shortLinks);
+  // Copies a short link for the link of the given kind: sends the same long link as the long item copies to the link
+  // shorteners and copies the short link they return. The status tells that the data was sent to the shortener and for
+  // how long the link lives; when no shortener made a link it tells why, and nothing is copied. When the short link
+  // cannot be copied automatically it is offered in a dialog, and the status still tells where the data went.
+  async function copyShortLink(kind){
+    copyMenu.open=false;copyToggle.focus();
+    setUiText('actionStatus',FlexShortLink.texts.making);
+    const result=await shortLinks.shorten(await draftLink(kind));
+    if(!result.failures&&!await writeClipboard(result.shortLink)){
+      window.prompt(t('Copy this link using Ctrl/Cmd+C:'),result.shortLink);
+      setUiTextBy('actionStatus',()=>`${t('Automatic copying is unavailable. Copy the link from the dialog.')} ${FlexShortLink.details(result,t)}`);
+      return;
+    }
+    setUiTextBy('actionStatus',()=>FlexShortLink.describe(result,kind,t));
+  }
+  for(const [kind,{shortButton}] of Object.entries(copiedLinks))$(shortButton).addEventListener('click',()=>copyShortLink(kind));
   $('blockForm').addEventListener('submit',event=>{event.preventDefault();$('createEmail').click();});
   applyLanguage();updateRecipientHint();loadEditor();render();
   // Once the link is processed, user edits write the draft; only an applied draft replaces the link at once,
