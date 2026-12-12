@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import {fileURLToPath} from 'node:url';
+import test from 'node:test';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+// Loads the module into its own realm after the scripts the page loads before it (own template keys come
+// from own-templates.js, which needs templating.js).
+function load() {
+  const context = vm.createContext({});
+  context.window = context;
+  for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/own-templates.js', 'src/template-choice.js']) {
+    vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, {filename: file});
+  }
+  return context.FlexTemplateChoice;
+}
+
+const templateChoice = load();
+// The module's values come from another realm; a JSON round trip makes them comparable with deepEqual.
+const plain = value => JSON.parse(JSON.stringify(value));
+
+test('text makes a template text of the subject and body', () => {
+  assert.deepEqual(plain(templateChoice.text('Late {{date}}', 'I was late.')), {subject: 'Late {{date}}', body: 'I was late.'});
+});
+
+test('trimmed returns the text with the subject and body trimmed and leaves the input unchanged', () => {
+  const input = {subject: '  Late {{date}} ', body: '\nI was late.\n\n'};
+  assert.deepEqual(plain(templateChoice.trimmed(input)), {subject: 'Late {{date}}', body: 'I was late.'});
+  assert.deepEqual(input, {subject: '  Late {{date}} ', body: '\nI was late.\n\n'});
+});
+
+test('same is true only when both the subject and the body are equal', () => {
+  const late = {subject: 'Late', body: 'I was late.'};
+  assert.equal(templateChoice.same(late, {subject: 'Late', body: 'I was late.'}), true);
+  assert.equal(templateChoice.same(late, {subject: 'Late again', body: 'I was late.'}), false);
+  assert.equal(templateChoice.same(late, {subject: 'Late', body: 'I was very late.'}), false);
+});
+
+// The built-in templates by issue type key and the own templates, as the page passes them to resolve.
+const builtins = {
+  late: {label: 'Late', hint: 'Arrived late', subject: 'Late {{date}}', body: 'I was late.'},
+  other: {label: 'Other', hint: 'Anything else', subject: 'Other', body: 'Something else.'},
+};
+const ownTemplates = [
+  {id: '0123456789abcdef', name: 'Late again', subject: 'Late again', body: 'Late once more.', base: {key: 'late', subject: 'Late {{date}}', body: 'I was late.'}},
+  {id: 'fedcba9876543210', name: 'Other mine', subject: 'Mine', body: 'My text.'},
+];
+
+test('resolve for a built-in key gives its shipped text, the built-in template, no own template and a base on the key', () => {
+  const choice = templateChoice.resolve('other', {linkTemplates: {}, ownTemplates, builtins});
+  assert.deepEqual(plain(choice), {
+    template: {subject: 'Other', body: 'Something else.'},
+    builtin: {label: 'Other', hint: 'Anything else', subject: 'Other', body: 'Something else.'},
+    base: {key: 'other', subject: 'Other', body: 'Something else.'},
+  });
+  assert.equal(choice.own, undefined);
+});
+
+test('resolve for a built-in key with a share link template gives the link text as the template', () => {
+  const linkTemplates = {late: {subject: 'Late from link', body: 'Sent with the link.'}};
+  const choice = templateChoice.resolve('late', {linkTemplates, ownTemplates, builtins});
+  assert.deepEqual(plain(choice.template), {subject: 'Late from link', body: 'Sent with the link.'});
+});
+
+test('resolve for an own template key gives its stored text, the own template, no built-in one and a base on its id', () => {
+  const choice = templateChoice.resolve('own:0123456789abcdef', {linkTemplates: {}, ownTemplates, builtins});
+  assert.deepEqual(plain(choice), {
+    template: {subject: 'Late again', body: 'Late once more.'},
+    own: {id: '0123456789abcdef', name: 'Late again', subject: 'Late again', body: 'Late once more.', base: {key: 'late', subject: 'Late {{date}}', body: 'I was late.'}},
+    base: {id: '0123456789abcdef', subject: 'Late again', body: 'Late once more.'},
+  });
+  assert.equal(choice.builtin, undefined);
+});
+
+test('resolve for a built-in key bases a save on the shipped text under the key even when a share link changed it', () => {
+  const linkTemplates = {late: {subject: 'Late from link', body: 'Sent with the link.'}};
+  const choice = templateChoice.resolve('late', {linkTemplates, ownTemplates, builtins});
+  assert.deepEqual(plain(choice.base), {key: 'late', subject: 'Late {{date}}', body: 'I was late.'});
+});

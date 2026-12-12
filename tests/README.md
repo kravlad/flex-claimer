@@ -19,11 +19,15 @@ compressed and uncompressed encoding, versions, damaged and partially valid link
 notice texts, and the machine view of a link: what it reads from a link and the
 templates (template choice, field defaults, missing fields, the mismatch warning and
 the removed type note), `complete` and `problems`, and its
-JSON and text formatting), and the own templates module tests
+JSON and text formatting), the own templates module tests
 (`own-templates.test.mjs`: menu keys and ids, names compared without case, the
 alphabetical order, reading stored own templates and their bases (invalid entries
-and bases are dropped), name checks, and saving, replacing and overwriting a
-template), without installing npm dependencies.
+and bases are dropped), name checks (the length counts characters as the user sees
+them), and saving, replacing (a template replaced from itself keeps its base) and
+overwriting a template), and the template choice module tests
+(`template-choice.test.mjs`: the template text, trimming and comparing it, and what a
+type menu key stands for: the share link's, the own or the built-in template and the
+base a template saved from it gets), without installing npm dependencies.
 
 Browser checks use Python 3 and Playwright. Install Playwright in a virtual
 environment (`python -m pip install playwright`) and provide Chromium: the runner

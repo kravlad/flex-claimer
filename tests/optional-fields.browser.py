@@ -457,9 +457,10 @@ class OptionalFieldsTests(unittest.TestCase):
         self.assertEqual(self.page.locator('#type').input_value(), f'own:{1:016x}')
         self.assertEqual(self.page.locator('#typeButtonText').inner_text(), 'late Arrival')
         self.assertEqual(self.page.locator('#templateStatus').inner_text(), 'Template saved in this browser.')
-        # Replacing the selected own template from itself leaves it without a base.
+        # Replacing the selected own template from itself keeps its own base, as Save does.
         self.page.locator('#saveAsTemplate').click()
-        self.assertEqual(self.stored_own_templates()[0], {**existing, 'subject': 'New subject', 'body': 'New body'})
+        self.assertEqual(self.stored_own_templates()[0], {**existing, 'subject': 'New subject', 'body': 'New body',
+                                                          'base': {'key': key, 'subject': builtin['subject'], 'body': builtin['body']}})
 
     def test_own_templates_survive_a_reload_without_the_share_link(self):
         self.answer_dialogs('Late arrival')

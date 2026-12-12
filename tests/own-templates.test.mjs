@@ -25,12 +25,6 @@ test('menuKey prefixes the id with own:', () => {
   assert.equal(ownTemplates.menuKey('0123456789abcdef'), 'own:0123456789abcdef');
 });
 
-test('idOf returns the id of an own menu key and null for a built-in or any other key', () => {
-  assert.equal(ownTemplates.idOf('own:0123456789abcdef'), '0123456789abcdef');
-  assert.equal(ownTemplates.idOf('late'), null);
-  assert.equal(ownTemplates.idOf('custom'), null);
-});
-
 test('newId is 16 lowercase hex chars of 8 random bytes from crypto.getRandomValues', () => {
   const bytes = [0x00, 0x0f, 0x10, 0xab, 0xcd, 0xef, 0x7f, 0xff];
   const crypto = {getRandomValues: array => (array.set(bytes), array)};
@@ -165,12 +159,14 @@ test('checkName reports an empty name when nothing but whitespace was typed', ()
   }
 });
 
-test('checkName reports a trimmed name longer than maxLength UTF-16 code units as too long', () => {
+test('checkName reports a trimmed name longer than maxLength characters as the user sees them as too long', () => {
   assert.deepEqual(plain(ownTemplates.checkName('  abcde  ', saved, {maxLength: 5})), {name: 'abcde'});
   assert.deepEqual(plain(ownTemplates.checkName('abcdef', saved, {maxLength: 5})), {problem: 'tooLong'});
-  // Each emoji is two UTF-16 code units.
-  assert.deepEqual(plain(ownTemplates.checkName('🚚🚚', saved, {maxLength: 4})), {name: '🚚🚚'});
-  assert.deepEqual(plain(ownTemplates.checkName('🚚🚚🚚', saved, {maxLength: 5})), {problem: 'tooLong'});
+  // An emoji, a letter with a combining accent and a joined family emoji each count as one character.
+  assert.deepEqual(plain(ownTemplates.checkName('🚚🚚', saved, {maxLength: 2})), {name: '🚚🚚'});
+  assert.deepEqual(plain(ownTemplates.checkName('🚚🚚🚚', saved, {maxLength: 2})), {problem: 'tooLong'});
+  assert.deepEqual(plain(ownTemplates.checkName('Café', saved, {maxLength: 4})), {name: 'Café'});
+  assert.deepEqual(plain(ownTemplates.checkName('👨‍👩‍👧', saved, {maxLength: 1})), {name: '👨‍👩‍👧'});
 });
 
 test('checkName returns the saved template with the same name, ignoring case, as the clash', () => {
@@ -214,11 +210,16 @@ test('saveAs with replace keeps the replaced template id and position and takes 
   assert.equal(old.name, 'Late again');
 });
 
-test('saveAs with replace drops a base on the replaced template itself', () => {
-  const old = entry(firstId, 'Late again');
+test('saveAs with replace of the template it is based on keeps the replaced template base, or none without one', () => {
+  const ownBase = {key: 'late', subject: 'Late', body: 'I was late.'};
+  const old = entry(firstId, 'Late again', {base: ownBase});
   const base = {id: firstId, subject: 'Subject', body: 'Body'};
   const {template} = ownTemplates.saveAs([old], {name: 'Late again', subject: 'S', body: 'B', base}, {replace: old, id: thirdId});
-  assert.deepEqual(plain(template), {id: firstId, name: 'Late again', subject: 'S', body: 'B'});
+  assert.deepEqual(plain(template), {id: firstId, name: 'Late again', subject: 'S', body: 'B', base: ownBase});
+  const withoutBase = entry(firstId, 'Late again');
+  const {template: unbased} = ownTemplates.saveAs([withoutBase], {name: 'Late again', subject: 'S', body: 'B', base},
+    {replace: withoutBase, id: thirdId});
+  assert.deepEqual(plain(unbased), {id: firstId, name: 'Late again', subject: 'S', body: 'B'});
 });
 
 test('overwrite replaces only the subject and body of the template with the id and leaves the input list unchanged', () => {

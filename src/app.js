@@ -91,10 +91,9 @@
   }
   // Templates opened from a share link, by issue type: they apply to this page only and are never saved.
   const linkTemplates = {};
-  // The own template selected in the type menu, or undefined while a built-in issue type is selected.
-  function selectedOwnTemplate(){return preferences.ownTemplates.find(own=>FlexOwnTemplates.menuKey(own.id)===$('type').value);}
-  // The template the editor starts from: a share link's template of the selected key, else the selected own template, else the built-in one.
-  function activeTemplate(){const key=$('type').value;return linkTemplates[key] || selectedOwnTemplate() || defaults[key];}
+  // What the type menu's selected key stands for (see FlexTemplateChoice.resolve): its template is the active template the
+  // editor starts from, own the selected own template (undefined while a built-in issue type is selected).
+  function templateChoice(){return FlexTemplateChoice.resolve($('type').value,{linkTemplates,ownTemplates:preferences.ownTemplates,builtins:defaults});}
   // Fills the "My templates" group with the own templates sorted by name; names show as typed, untranslated.
   function showOwnTemplates(){typeMenu.setItems('own',FlexOwnTemplates.sorted(preferences.ownTemplates).map(own=>({key:FlexOwnTemplates.menuKey(own.id),label:own.name})));}
   // The editor's working copy of the active template: the email and the share link are built from it. Loading the
@@ -151,16 +150,15 @@
   }
   function fieldChanged(event){editedFields.add(event.target.dataset.fieldKey||event.target.id);event.target.setCustomValidity('');parametersChanged();}
   // Enables or disables both save buttons: a template that fails the check cannot be saved either way.
-  function saveEnabled(enabled){for(const id of ['saveOwnTemplate','saveAsTemplate'])$(id).disabled=!enabled;}
+  function setSaveEnabled(enabled){for(const id of ['saveOwnTemplate','saveAsTemplate'])$(id).disabled=!enabled;}
   // Loads the active template into the editor and the working copy and rebuilds the fields; shows the own template's name or
   // the type's hint, hides Save for built-in templates and clears the status.
   function loadEditor(){
-    const t=activeTemplate();$('templateSubject').value=t.subject;$('templateBody').value=t.body;
-    workingTemplate={subject:t.subject,body:t.body};updateFields(t);
+    const {template:t,own,builtin}=templateChoice();$('templateSubject').value=t.subject;$('templateBody').value=t.body;
+    workingTemplate=FlexTemplateChoice.text(t.subject,t.body);updateFields(t);
     // An own template shows its name as typed and has no issue-type hint.
-    const own=selectedOwnTemplate(),builtin=defaults[$('type').value];
     if(own)setPlainText('typeButtonText',own.name);else setUiText('typeButtonText',builtin.label);
-    setUiText('typeHint',own?'':builtin.hint);setUiText('templateStatus','');saveEnabled(true);$('saveOwnTemplate').hidden=!own;
+    setUiText('typeHint',own?'':builtin.hint);setUiText('templateStatus','');setSaveEnabled(true);$('saveOwnTemplate').hidden=!own;
     if($('type').value==='custom')$('templateEditor').open=true;
   }
   $('type').addEventListener('change',()=>{loadEditor();parametersChanged();});
@@ -169,11 +167,11 @@
   // email keep their last valid form.
   function templateEdited(){
     const subject=$('templateSubject').value,body=$('templateBody').value;
-    saveEnabled(false);
+    setSaveEnabled(false);
     if(!subject.trim()||!body.trim()){setUiText('templateStatus','Enter a template subject and body.');return;}
     const problem=FlexTemplating.check(subject,body);
     if(problem){setUiText('templateStatus',problem.message,problem.detail);return;}
-    setUiText('templateStatus','');saveEnabled(true);workingTemplate={subject,body};updateFields(workingTemplate);parametersChanged();
+    setUiText('templateStatus','');setSaveEnabled(true);workingTemplate=FlexTemplateChoice.text(subject,body);updateFields(workingTemplate);parametersChanged();
   }
   for(const id of ['templateSubject','templateBody'])$(id).addEventListener('input',templateEdited);
   // Tells where a saved own template lives: in this browser, or, when storage refused the write (stored is false), only
@@ -192,8 +190,8 @@
     if(checked.problem==='tooLong'){setPlainText('templateStatus',t('The template name can be at most {max} characters long.').replace('{max}',maxLength));return;}
     // A replacer function keeps "$" in the name literal.
     if(checked.clash&&!window.confirm(t('An own template named “{name}” already exists. Replace it?').replace('{name}',()=>checked.clash.name)))return;
-    const key=$('type').value,own=selectedOwnTemplate(),base=own?{id:own.id,subject:own.subject,body:own.body}:{key,subject:defaults[key].subject,body:defaults[key].body};
-    const {list,template}=FlexOwnTemplates.saveAs(preferences.ownTemplates,{name:checked.name,subject:workingTemplate.subject.trim(),body:workingTemplate.body.trim(),base},{replace:checked.clash,id:FlexOwnTemplates.newId()});
+    const {base}=templateChoice();
+    const {list,template}=FlexOwnTemplates.saveAs(preferences.ownTemplates,{name:checked.name,...FlexTemplateChoice.trimmed(workingTemplate),base},{replace:checked.clash,id:FlexOwnTemplates.newId()});
     preferences.ownTemplates=list;const stored=savePreferences();showOwnTemplates();
     $('type').value=FlexOwnTemplates.menuKey(template.id);typeMenu.sync();loadEditor();parametersChanged();
     showTemplateSaved(stored);
@@ -201,8 +199,8 @@
   // Overwrites the selected own template's subject and body with the working copy (trimmed), keeping its name, id and
   // base, stores it and reloads the editor from the stored text; the email follows as after an edit. No prompt.
   $('saveOwnTemplate').addEventListener('click',()=>{
-    const own=selectedOwnTemplate();
-    preferences.ownTemplates=FlexOwnTemplates.overwrite(preferences.ownTemplates,own.id,{subject:workingTemplate.subject.trim(),body:workingTemplate.body.trim()});
+    const {own}=templateChoice();
+    preferences.ownTemplates=FlexOwnTemplates.overwrite(preferences.ownTemplates,own.id,FlexTemplateChoice.trimmed(workingTemplate));
     const stored=savePreferences();loadEditor();parametersChanged();
     showTemplateSaved(stored);
   });
@@ -264,9 +262,9 @@
   // as text under the custom key. Only touched fields travel, and the sender's name is
   // replaced with {{name}} in field values, edits and the email; the name and language never travel.
   function shareState(){
-    const key=$('type').value,active=workingTemplate,builtin=defaults[key];
-    const template=selectedOwnTemplate()?{key:'custom',subject:active.subject,body:active.body}:
-      active.subject===builtin.subject&&active.body===builtin.body?{key,builtin:FlexShareLink.fingerprint(builtin.subject,builtin.body)}:{key,subject:active.subject,body:active.body};
+    const key=$('type').value,active=workingTemplate,{own,builtin}=templateChoice();
+    const template=own?{key:'custom',subject:active.subject,body:active.body}:
+      FlexTemplateChoice.same(active,builtin)?{key,builtin:FlexShareLink.fingerprint(builtin.subject,builtin.body)}:{key,subject:active.subject,body:active.body};
     const withoutName=text=>FlexShareLink.replaceName(text,$('name').value);
     const fields={};
     for(const field of editedFields)if(field!=='name')fields[field]=withoutName(fieldInputs.get(field).value);

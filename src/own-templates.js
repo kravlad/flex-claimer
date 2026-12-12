@@ -10,11 +10,6 @@
     return `own:${id}`;
   }
 
-  // The own template id a menu key names, or null for a key that is not an own template's (menuKey's inverse).
-  function idOf(key) {
-    return key.startsWith('own:') ? key.slice(4) : null;
-  }
-
   // A new own template id: 16 lowercase hex chars from 8 random bytes, so ids of templates made on different
   // pages or devices do not collide.
   function newId() {
@@ -85,15 +80,23 @@
     });
   }
 
+  // The number of characters in text as the user sees them (grapheme clusters): an emoji, a joined emoji sequence
+  // or a letter with combining accents counts as one.
+  function characterCount(text) {
+    let count = 0;
+    for (const _ of new Intl.Segmenter(undefined, {granularity: 'grapheme'}).segment(text)) count++;
+    return count;
+  }
+
   // Checks a name the user typed for an own template against the saved list: {name} (trimmed) when it can be saved,
-  // {problem: 'empty'} or {problem: 'tooLong'} (longer than maxLength UTF-16 code units, as String.length counts)
+  // {problem: 'empty'} or {problem: 'tooLong'} (longer than maxLength characters, counted as characterCount does)
   // when it cannot, or {name, clash} with the saved template of the same name (sameName) the user may replace.
   // The template exceptId is the one being saved, so its own name is no clash. A name equal to a built-in issue
   // type's label is valid.
   function checkName(input, list, {maxLength, exceptId}) {
     const name = input.trim();
     if (!name) return {problem: 'empty'};
-    if (name.length > maxLength) return {problem: 'tooLong'};
+    if (characterCount(name) > maxLength) return {problem: 'tooLong'};
     const clash = list.find(template => template.id !== exceptId && sameName(template.name, name));
     return clash ? {name, clash} : {name};
   }
@@ -101,11 +104,13 @@
   // Saves the editor's text as an own template and returns {list, template}: the new list and the saved template.
   // Without replace, the template gets id (the caller makes it with newId) and is appended. With replace, the
   // saved template the user agreed to replace after a name clash keeps its id and its place in the list and takes
-  // the new name, text and base; a base on itself would name text that no longer exists, so it is dropped.
+  // the new name, text and base; a base on itself would name text that no longer exists, so the replaced template
+  // keeps its own base instead (none when it has none), as Save keeps it.
   // base is optional; entries are plain data and the input list is not changed.
   function saveAs(list, {name, subject, body, base}, {replace, id}) {
     const savedId = replace ? replace.id : id;
-    const template = base && base.id !== savedId ? {id: savedId, name, subject, body, base: {...base}} :
+    const keptBase = base && base.id === savedId ? replace.base : base;
+    const template = keptBase ? {id: savedId, name, subject, body, base: {...keptBase}} :
       {id: savedId, name, subject, body};
     if (!replace) return {list: [...list, template], template};
     return {list: list.map(other => other.id === savedId ? template : other), template};
@@ -117,5 +122,5 @@
     return list.map(template => template.id === id ? {...template, subject, body} : template);
   }
 
-  root.FlexOwnTemplates = {menuKey, idOf, newId, sameName, sorted, parse, checkName, saveAs, overwrite};
+  root.FlexOwnTemplates = {menuKey, newId, sameName, sorted, parse, checkName, saveAs, overwrite};
 })(window);

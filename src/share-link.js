@@ -209,9 +209,10 @@
   // Decides how the page opens a decoded template, given the built-in templates by key; template text is
   // checked with FlexTemplating.check. Returns plain data: the key to select, the template that the type opens
   // with on this page only, instead of its built-in template, and a note id when the page should tell
-  // something ('templateUpdated': the built-in text changed since the link was made; 'typeRemoved': the text of a type that no longer exists opened
-  // as the custom type). Text that fails the check, or a built-in marker of a type that no longer exists,
-  // is not restored: the result holds a template problem, and the key only when the type exists.
+  // something ('templateUpdated': the built-in text changed since the link was made; 'typeRemoved': the text
+  // of a type that no longer exists opened as the custom type). Text that fails the check, or a built-in marker
+  // of a type that no longer exists, is not restored: the result holds a template problem, and the key only
+  // when the type exists.
   function openTemplate(template, builtins) {
     const known = Object.hasOwn(builtins, template.key);
     if (template.builtin ? !known : root.FlexTemplating.check(template.subject, template.body)) {
