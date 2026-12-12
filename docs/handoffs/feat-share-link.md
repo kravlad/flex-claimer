@@ -78,3 +78,10 @@ Resolved with the user before or during implementation:
 ## Suggested skills
 
 `code-review`, `review-feedback`, `code-quality`, `investigation`.
+
+## Review
+- Branch: `feat/share-link`
+- Fixed point: `c5effee`
+- Reviewed commit: `98944e6`
+- Fix decision: Fix all confirmed findings
+- Fix commits: `167f3f7`
