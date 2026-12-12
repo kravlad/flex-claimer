@@ -331,7 +331,7 @@ test('openTemplate reports invalid text or a built-in marker of a type that no l
   assert.deepEqual(plain(shareLink.openTemplate({key: 'removedType', builtin: '0123abcd'}, builtins)), {problem: {part: 'template'}});
 });
 
-test('texts holds the English notices for unreadable links and template notes, the names of link parts and the partial restore line', () => {
+test('texts holds the English notices for unreadable links and template notes, the names of link parts, the partial restore line and the copied link statuses', () => {
   assert.deepEqual(plain(shareLink.texts), {
     unreadable: {
       link: 'This link is damaged or incomplete and could not be opened.',
@@ -345,6 +345,10 @@ test('texts holds the English notices for unreadable links and template notes, t
     parts: {template: 'template', fields: 'field values', edits: 'manual edits', recipients: 'recipients', email: 'generated email'},
     field: 'field “{key}”',
     partly: 'Some parts of this link could not be restored: ',
+    copied: {
+      share: 'Share link copied. It contains the data you entered, so share it only with people you trust.',
+      agent: 'JSON link copied. It contains the data you entered, so share it only with people you trust.',
+    },
   });
 });
 
@@ -401,8 +405,30 @@ test('machineOutput names the parts of a link that could not be restored in one 
   assert.deepEqual(output.problems, ['Some parts of this link could not be restored: template, field “date”, manual edits']);
 });
 
+test('describeParts lists the parts not restored in one line, in English without a translator', () => {
+  assert.equal(shareLink.describeParts([{part: 'template'}, {part: 'field', key: 'date'}, {part: 'recipients'}]),
+    'Some parts of this link could not be restored: template, field “date”, recipients');
+});
+
+test('describeParts passes the line start, each part name and the field name through the translator', () => {
+  const ru = {'Some parts of this link could not be restored: ': 'Не восстановлено: ', 'template': 'шаблон', 'field “{key}”': 'поле «{key}»'};
+  assert.equal(shareLink.describeParts([{part: 'template'}, {part: 'field', key: 'date'}], text => ru[text]), 'Не восстановлено: шаблон, поле «date»');
+});
+
+test('machineOutput of a readable link without its generated email names the email among the parts not restored', () => {
+  assert.deepEqual(plain(shareLink.machineOutput({name: 'Ann', problems: [{part: 'edits'}]})), {
+    to: [], subject: '', body: '', name: 'Ann', complete: false,
+    problems: ['Some parts of this link could not be restored: manual edits, generated email', 'No recipient is selected.'],
+  });
+});
+
+test('machineOutput names an invalid generated email once', () => {
+  assert.deepEqual(plain(shareLink.machineOutput({name: 'Ann', problems: [{part: 'email'}]})).problems,
+    ['Some parts of this link could not be restored: generated email', 'No recipient is selected.']);
+});
+
 test('machineOutput of an address without a share link is an empty incomplete email that says so', () => {
-  assert.deepEqual(plain(shareLink.machineOutput({problems: [{part: 'none'}]})), {
+  assert.deepEqual(plain(shareLink.machineOutput({noLink: true})), {
     to: [], subject: '', body: '', name: '', complete: false,
     problems: ['The address holds no share link.', 'No recipient is selected.'],
   });
@@ -442,4 +468,12 @@ test('formatMachine text writes a Problems list, the To and Subject lines, an em
 test('formatMachine text has no Problems line when there are no problems', () => {
   assert.equal(shareLink.formatMachine({...machine, complete: true, problems: []}, 'text'),
     'To: a@example.com, b@example.com\nSubject: Late block\n\nHello.\n\nThank you,\nAnn');
+});
+
+test('machineFormats names the formats formatMachine writes: json and text', () => {
+  assert.deepEqual([...shareLink.machineFormats], ['json', 'text']);
+});
+
+test('formatMachine refuses a format it does not write', () => {
+  assert.throws(() => shareLink.formatMachine(machine, 'xml'), {name: 'RangeError', message: 'Unknown machine view format: xml'});
 });

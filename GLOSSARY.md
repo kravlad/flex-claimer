@@ -15,4 +15,10 @@ _Avoid_: template link
 
 **Agent link**:
 A share link that opens as the generated email in machine-readable form, with a list
-of what keeps it from being ready, instead of the form.
+of what keeps it from being ready, instead of the form. The page's copy menu calls it a
+JSON link.
+
+**Machine view**:
+What an agent link shows instead of the form: the email the share link carries, signed
+with the reader's saved name, whether it is ready to send, and what keeps it from being
+ready.

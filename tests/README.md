@@ -8,7 +8,11 @@ node --test
 
 This runs the template rendering, field visibility, required field detection,
 and default value syntax/validation tests using the
-vendored Handlebars library, and the share link module tests
+vendored Handlebars library, the email generation tests (`template-email.test.mjs`:
+date and time wording, the block, hidden fields, custom fields and the appended
+station, details and sign-off), the leftover template variable tests
+(`template-variables.test.mjs`), the UI text tests of the build's translation check
+(`ui-strings.test.mjs`), and the share link module tests
 (`share-link.test.mjs`: fingerprints, name placeholders (whole words only),
 compressed and uncompressed encoding, versions, damaged and partially valid links
 (a name field is dropped silently), how an opened template is applied, the
@@ -43,6 +47,9 @@ field values, built-in template markers, damaged links (an unreadable link stays
 the address until the first edit), links pasted into an open tab, unknown issue
 types, and links without compression support. The machine view
 (`?view=json` and `?view=text`) is checked for the stored email with and without a
-saved name, empty required fields, damaged or missing links, a changed template, an
-unknown view, and Copy JSON link (including the Russian manual fallback). Template syntax is documented in
+saved name and problems, empty required fields (a required name without a saved name
+is not empty), missing recipients, damaged or missing links, a changed template, an
+unknown view, no form and no saving while a link is read, and Copy JSON link
+(including the Russian manual fallback); copied links keep only their own view from
+the page's query. Template syntax is documented in
 [template-fields.md](../docs/template-fields.md). It generates no email and sends nothing.

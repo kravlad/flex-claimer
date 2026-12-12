@@ -68,6 +68,46 @@
       }
     }
   } catch {}
+  // The name saved in this browser, which fills {{name}} in an opened link, or '' without one.
+  const savedName=()=>preferences.name||'';
+  // ?view=json or ?view=text shows the machine view of an agent link instead of the form (see machineOutput in
+  // share-link.js); any other view opens the form.
+  const view=new URLSearchParams(location.search).get('view');
+  const machineFormat=FlexShareLink.machineFormats.includes(view)?view:null;
+  // What the machine view needs from a decoded link, worked out from the link and the templates alone, as the form
+  // would open it: the template as openTemplate chooses it (a link without one keeps the first type, with this
+  // browser's saved template for it), and the template's defaults for the fields the link does not carry. The email
+  // is regenerated with the name as the stored email carries it (the placeholder, or none), so the sender's and the
+  // reader's names never count as a difference; an email edited by hand is not compared. The name is never missing:
+  // without a saved name the {{name}} placeholder stays for the agent to sign.
+  function machineInput({state:{template,fields={},edits,email},problems},name){
+    if(FlexShareLink.texts.unreadable[problems[0]?.part])return {name,problems};
+    const opened=template?FlexShareLink.openTemplate(template,defaults):{};
+    const key=opened.key||typeMenu.firstKey;
+    const active=opened.template||preferences.templates[key]||defaults[key];
+    const storedSignature=email&&`${email.subject}\n${email.body}`.includes('{{name}}')?'{{name}}':'';
+    const rules=FlexTemplating.fields(active.subject,active.body);
+    const values={...rules.defaults};
+    for(const [field,value] of Object.entries(fields))values[field]=FlexShareLink.fillName(value,storedSignature);
+    values.name=storedSignature;
+    const generated=FlexTemplating.email(active,values,emailText);
+    return {
+      name,email,problems:opened.problem?[opened.problem,...problems]:problems,
+      missing:rules.required.filter(field=>field!=='name'&&!(values[field]??'').trim()),
+      mismatch:!!email&&!edits&&(generated.subject!==email.subject||generated.body!==email.body),
+    };
+  }
+  // Replaces the page at once with the machine view of the agent link in the address, so the form is never shown
+  // and takes no input: nothing is saved and the address is not rewritten. The view appears once the link is read.
+  async function showMachineView(format){
+    document.documentElement.lang='en';document.body.replaceChildren();
+    const name=savedName(),fragment=location.hash.slice(1);
+    const input=fragment?machineInput(await FlexShareLink.decode(fragment),name):{name,noLink:true};
+    const output=document.createElement('pre');output.id='machineView';
+    output.textContent=FlexShareLink.formatMachine(FlexShareLink.machineOutput(input),format);
+    document.body.append(output);
+  }
+  if(machineFormat){showMachineView(machineFormat);return;}
   $('name').value = preferences.name || '';
   $('sendSupport').checked=config.recipients.support.checked;$('sendJeff').checked=config.recipients.jeff.checked;$('sendCustom').checked=false;
   $('emailSupport').value=config.recipients.support.address;
@@ -124,38 +164,10 @@
     timeRow.hidden=!activeFields.has('start')&&!activeFields.has('end');
     timeRow.classList.toggle('single-field',activeFields.has('start')!==activeFields.has('end'));
   }
-  function formatDate(value){
-    if (!value) return '';
-    const [y,m,d] = value.split('-').map(Number);
-    return new Intl.DateTimeFormat('en-US',{year:'numeric',month:'long',day:'numeric'}).format(new Date(y,m-1,d,12));
-  }
-  function formatTime(value){
-    if (!value) return '';
-    const [h,m] = value.split(':').map(Number);
-    return `${h % 12 || 12}:${String(m).padStart(2,'0')} ${h < 12 ? 'AM' : 'PM'}`;
-  }
-  function values(){
-    const value=id=>activeFields.has(id)?fieldInputs.get(id).value:'';
-    const startValue=value('start'),endValue=value('end');
-    const date=formatDate(value('date')),start=formatTime(startValue),end=formatTime(endValue);
-    const overnight=endValue && startValue && endValue < startValue;
-    const time=start ? `${start}${end ? `–${end}${overnight?` (${emailText.overnight})`:''}`:''}` : end ? `(${emailText.endingAt} ${end})` : '';
-    const block=[date,time].filter(Boolean).join(start?', ':' ');
-    const data={date,start,end,block,station:value('station').trim(),name:value('name').trim(),details:value('details').trim()};
-    for(const key of activeFields)if(!fieldIds.includes(key))data[key]=value(key).trim();
-    return data;
-  }
-  function fill(template,data){
-    return FlexTemplating.render(template,data,{omitEmptyStartComma:true});
-  }
-  function contains(template,key){return FlexTemplating.interpolates(template,key);}
+  // Regenerates the subject and body from the active template and the field inputs (see FlexTemplating.email).
   function render(){
-    const t=activeTemplate(),data=values();
-    $('subject').value=fill(t.subject,data);
-    let body=fill(t.body,data).trim();
-    if(data.station&&!contains(t.body,'station')) body+=`\n\n${emailText.stationLabel} ${data.station}`;
-    if(data.details&&!contains(t.body,'details')) body+=`\n\n${emailText.detailsLabel}\n${data.details}`;
-    if(!contains(t.body,'name')) body+=`\n\n${emailText.signoff}${data.name?'\n'+data.name:''}`;
+    const {subject,body}=FlexTemplating.email(activeTemplate(),Object.fromEntries([...fieldInputs].map(([key,input])=>[key,input.value])),emailText);
+    $('subject').value=subject;
     $('body').value=body;
     edited=false;pending=false;$('pendingNotice').hidden=true;setUiText('draftBadge','Template');setUiText('error','');setUiText('actionStatus','');
     writeShareLink();
@@ -209,7 +221,7 @@
     if(pending){setUiText('error','The details have changed. Select “Update from template”, then review the email.');$('regenerate').focus();return false;}
     if(!edited)render();
     if(!$('subject').value.trim()||!$('body').value.trim()){setUiText('error','Enter an email subject and body.');return false;}
-    if(/\{\{[^{}]+\}\}/.test($('subject').value+'\n'+$('body').value)){setUiText('error','The email still contains template variables. Replace them with actual values.');return false;}
+    if(FlexTemplating.leftVariables($('subject').value+'\n'+$('body').value).length){setUiText('error','The email still contains template variables. Replace them with actual values.');return false;}
     return true;
   }
   function validatedRecipients(){
@@ -271,7 +283,6 @@
   const linkMessages=[];
   // The notices' English texts live in share-link.js, next to the checks that report them; the page only translates them.
   const linkTexts=FlexShareLink.texts;
-  const problemName=({part,key})=>part==='field'?t(linkTexts.field).replace('{key}',key):t(linkTexts.parts[part]);
   function showLinkNotice(){
     $('linkNotice').replaceChildren(...linkMessages.map(message=>{const line=document.createElement('div');line.textContent=message();return line;}));
     $('linkNotice').hidden=!linkMessages.length;
@@ -283,14 +294,13 @@
     const fragment=location.hash.slice(1);
     if(!fragment)return true;
     // The recipient's saved name fills {{name}}; without one the placeholder stays, showing what is missing.
-    return applyShareLink(await FlexShareLink.decode(fragment),preferences.name||'').applied;
+    return applyShareLink(await FlexShareLink.decode(fragment),savedName());
   }
   // Applies a decoded share link to the form, with name filling the {{name}} placeholders of fields and edits, and
-  // shows what it tells about the link. Returns whether the draft was applied and every problem of the link,
-  // those of decoding and of opening its template.
+  // shows what it tells about the link. Returns whether the draft was applied.
   function applyShareLink({state:{template,fields={},edits,recipients},problems},name){
     const unreadable=linkTexts.unreadable[problems[0]?.part];
-    if(unreadable){linkMessages.push(()=>t(unreadable));showLinkNotice();return {applied:false,problems};}
+    if(unreadable){linkMessages.push(()=>t(unreadable));showLinkNotice();return false;}
     if(template){
       // A built-in marker opens the current built-in text, even over the recipient's saved version; the text of a
       // type that no longer exists opens as the custom template; a template that is not restored leaves a known
@@ -313,35 +323,9 @@
       $('sendSupport').checked=recipients.support;$('sendJeff').checked=recipients.jeff;$('sendCustom').checked=recipients.custom;
       $('emailCustom').value=recipients.address;linkAddress=true;updateRecipientHint();
     }
-    if(problems.length)linkMessages.push(()=>t(linkTexts.partly)+problems.map(problemName).join(', '));
+    if(problems.length)linkMessages.push(()=>FlexShareLink.describeParts(problems,t));
     showLinkNotice();
-    return {applied:true,problems};
-  }
-  // ?view=json or ?view=text shows the machine view of an agent link instead of the form (see machineOutput in
-  // share-link.js); any other view opens the form.
-  const view=new URLSearchParams(location.search).get('view');
-  const machineFormat=view==='json'||view==='text'?view:null;
-  // Replaces the page with the email stored in the link, in machine-readable form. The link is applied to the hidden
-  // form, which writes neither storage nor the address, to find empty required fields and to regenerate the email
-  // from the current template. That draft is made with the name as the stored email carries it (the placeholder, or
-  // none), so the sender's and the reader's names never count as a difference; an email edited by hand is not compared.
-  async function showMachineView(format){
-    const name=preferences.name||'',fragment=location.hash.slice(1);
-    let input={name,problems:[{part:'none'}]};
-    if(fragment){
-      const decoded=await FlexShareLink.decode(fragment),{email,edits}=decoded.state;
-      const signName=email&&`${email.subject}\n${email.body}`.includes('{{name}}')?'{{name}}':'';
-      editedFields.add('name');$('name').value=signName;
-      const {applied,problems}=applyShareLink(decoded,signName);
-      input={name,email,problems};
-      if(applied){
-        input.missing=[...fieldInputs].filter(([key,control])=>control.required&&!(key==='name'?name:control.value).trim()).map(([key])=>key);
-        input.mismatch=!!email&&!edits&&($('subject').value!==email.subject||$('body').value!==email.body);
-      }
-    }
-    const output=document.createElement('pre');output.id='machineView';
-    output.textContent=FlexShareLink.formatMachine(FlexShareLink.machineOutput(input),format);
-    document.documentElement.lang='en';document.body.replaceChildren(output);
+    return true;
   }
   const copyMenu=$('copyMenu'),copyToggle=copyMenu.querySelector('summary');
   document.addEventListener('click',event=>{if(!copyMenu.contains(event.target))copyMenu.open=false;});
@@ -385,23 +369,30 @@
   $('copy').addEventListener('click',()=>copyEmail());
   $('copyOneLine').addEventListener('click',()=>copyEmail('line'));
   $('copyJson').addEventListener('click',()=>copyEmail('object'));
-  // Copies the page address with the current draft; an agent link adds ?view=json, which opens it as the machine view.
+  // The links the copy menu puts on the clipboard, by kind: the view the link opens (none: the form; json: the machine
+  // view of an agent link) and the status the page then shows (texts in share-link.js, checked for translations).
+  const copiedLinks={
+    share:{status:linkTexts.copied.share},
+    agent:{view:'json',status:linkTexts.copied.agent},
+  };
+  // Copies the page address with the current draft as a link of the given kind of copiedLinks.
   // Unlike the email copies it does not check the draft: a share link may carry unfinished work.
-  async function copyShareLink(agent=false){
+  async function copyShareLink(kind){
+    const {view,status}=copiedLinks[kind];
     copyMenu.open=false;copyToggle.focus();
     await shareLinkOpening;await writeShareLink();
-    const url=new URL(location.href);
-    if(agent)url.searchParams.set('view','json');
-    if(await writeClipboard(url.href)){setUiText('actionStatus',agent?'JSON link copied. It contains the data you entered, so share it only with people you trust.':'Share link copied. It contains the data you entered, so share it only with people you trust.');return;}
+    // The page's own query (another view, tracking parameters) does not travel; a link carries only its own view.
+    const url=new URL(location.href);url.search='';
+    if(view)url.searchParams.set('view',view);
+    if(await writeClipboard(url.href)){setUiText('actionStatus',status);return;}
     window.prompt(t('Copy this link using Ctrl/Cmd+C:'),url.href);
     setUiText('actionStatus','Automatic copying is unavailable. Copy the link from the dialog.');
   }
-  $('copyShareLink').addEventListener('click',()=>copyShareLink());
-  $('copyAgentLink').addEventListener('click',()=>copyShareLink(true));
+  $('copyShareLink').addEventListener('click',()=>copyShareLink('share'));
+  $('copyAgentLink').addEventListener('click',()=>copyShareLink('agent'));
   $('blockForm').addEventListener('submit',event=>{event.preventDefault();$('createEmail').click();});
   applyLanguage();updateRecipientHint();loadEditor();render();
   // Once the link is processed, user edits write the draft; only an applied draft replaces the link at once,
   // so an unreadable link stays in the address (and shows its notice on reload) until the first edit.
-  // The machine view never writes the link: the page it replaces takes no edits.
-  const shareLinkOpening=machineFormat?showMachineView(machineFormat):openShareLink().then(applied=>{linkOpened=true;if(applied)return writeShareLink();});
+  const shareLinkOpening=openShareLink().then(applied=>{linkOpened=true;if(applied)return writeShareLink();});
 })();

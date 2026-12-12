@@ -14,6 +14,7 @@
 //     signoff           appended (followed by the name) when the template has no {{name}}
 //
 // translations/ru.json — Russian UI translations. English is the default language; keys are the English UI strings.
+//   The build warns about each UI text of the page that has no translation (see scripts/ui-strings.mjs).
 //
 // templates/**/<key>.md — one file per issue type, picked up automatically, also from nested folders (folders
 // only organize files; they do not affect the menu). The key is the file name without .md and must be unique.
@@ -32,6 +33,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import {fileURLToPath} from 'node:url';
+import {htmlStrings, callStrings, tableStrings, missingTranslations} from './ui-strings.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const templatesDir = path.join(root, 'templates');
@@ -41,10 +43,11 @@ const fields = ['label', 'hint', 'subject'];
 const optionalFields = ['group'];
 const emailTextKeys = ['overnight', 'endingAt', 'stationLabel', 'detailsLabel', 'signoff'];
 
-// Load the same scripts the page uses, so templates are checked by the page's own rules.
+// Load the same scripts the page uses, so templates are checked by the page's own rules and the share link
+// texts can be checked for translations.
 const context = vm.createContext({});
 context.window = context;
-for (const file of ['vendor/handlebars.min.js', 'src/templating.js']) {
+for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/share-link.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, {filename: file});
 }
 const {check} = context.FlexTemplating;
@@ -133,6 +136,15 @@ for (const file of templateFiles) {
 }
 const untranslatedGroups = new Set(Object.values(templates).map(template => template?.group).filter(group => group && ru && !(group in ru)));
 for (const group of untranslatedGroups) warnings.push(`group "${group}" has no Russian translation in translations/ru.json`);
+
+// The page's UI texts (see scripts/ui-strings.mjs): the markup of src/index.html, the literals the page scripts
+// translate and the share link texts.
+if (ru) {
+  const scripts = fs.readdirSync(path.join(root, 'src')).filter(file => file.endsWith('.js'))
+    .map(file => fs.readFileSync(path.join(root, 'src', file), 'utf8'));
+  const uiStrings = [...htmlStrings(fs.readFileSync(sourceFile, 'utf8')), ...scripts.flatMap(callStrings), ...tableStrings(context.FlexShareLink.texts)];
+  for (const text of missingTranslations(uiStrings, ru)) warnings.push(`UI text "${text}" has no Russian translation in translations/ru.json`);
+}
 
 // Replaces each <script src="…"></script> in src/index.html with an inline script. "data.js" is the
 // generated data; other paths are files relative to src/. `<` in the data is written as <, so no

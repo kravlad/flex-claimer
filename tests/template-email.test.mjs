@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import {fileURLToPath} from 'node:url';
+import test from 'node:test';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const context = vm.createContext({});
+context.window = context;
+for (const file of ['vendor/handlebars.min.js', 'src/templating.js']) {
+  vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, {filename: file});
+}
+const templating = context.FlexTemplating;
+const emailText = {overnight: 'overnight', endingAt: 'ending at', stationLabel: 'Station:', detailsLabel: 'Details:', signoff: 'Thanks,'};
+const email = (subject, body, values) => ({...templating.email({subject, body}, values, emailText)});
+
+test('email writes the date and times in US English and joins them into block', () => {
+  assert.deepEqual(email('Late {{block}}', 'Hi {{name}}', {date: '2026-10-01', start: '09:00', end: '17:30', name: ' Ann '}),
+    {subject: 'Late October 1, 2026, 9:00 AM–5:30 PM', body: 'Hi Ann'});
+});
+
+test('email marks a block that ends before it starts as overnight', () => {
+  assert.equal(email('{{block}}', '{{name}}', {date: '2026-10-01', start: '22:00', end: '06:00'}).subject,
+    'October 1, 2026, 10:00 PM–6:00 AM (overnight)');
+});
+
+test('email writes a block with only an end time as ending at that time', () => {
+  assert.equal(email('{{block}}', '{{name}}', {end: '00:05'}).subject, '(ending at 12:05 AM)');
+  assert.equal(email('{{block}}', '{{name}}', {date: '2026-10-01', end: '12:00'}).subject, 'October 1, 2026 (ending at 12:00 PM)');
+});
+
+test('email drops the comma before an empty start time', () => {
+  assert.equal(email('{{date}}, {{start}}', '{{name}}', {date: '2026-10-01'}).subject, 'October 1, 2026');
+});
+
+test('email ignores values of fields the template does not use and trims the text fields it uses', () => {
+  assert.deepEqual(email('Block {{station}}', 'Hi.\n\n{{name}}', {station: ' DAX5 ', details: 'Hidden', date: '2026-10-01', name: 'Ann'}),
+    {subject: 'Block DAX5', body: 'Hi.\n\nAnn\n\nStation: DAX5'});
+});
+
+test('email fills custom fields, trimmed, and leaves fields without a value empty', () => {
+  assert.deepEqual(email('Route {{route_id}}', '{{name}} {{note}}', {route_id: ' R1 '}), {subject: 'Route R1', body: ''});
+});
+
+test('email appends station, details and the sign-off with the name when the body does not place them', () => {
+  assert.equal(email('{{station}} {{details}} {{name}}', 'Hello.', {station: 'DAX5', details: 'Late van', name: 'Ann'}).body,
+    'Hello.\n\nStation: DAX5\n\nDetails:\nLate van\n\nThanks,\nAnn');
+  assert.equal(email('Subject', 'Hello.', {}).body, 'Hello.\n\nThanks,');
+});

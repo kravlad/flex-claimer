@@ -751,6 +751,22 @@ class OptionalFieldsTests(unittest.TestCase):
         self.assertEqual(self.page.locator('#error').inner_text(), '')
         self.assertTrue(self.page.locator('#pendingNotice').is_visible())
 
+    def test_copied_links_keep_only_their_own_view_from_the_page_query(self):
+        page = self.new_page()
+        self.open_link(page, URL + '?view=xml&ref=mail')
+        page.evaluate('''Object.defineProperty(navigator, 'clipboard', {
+          configurable: true, value: {writeText: async text => {window.testCopied = text;}}
+        });''')
+        copied = []
+        for action in ['copyShareLink', 'copyAgentLink']:
+            page.evaluate('window.testCopied = undefined')
+            page.locator('#copyMenu > summary').click()
+            page.locator(f'#{action}').click()
+            page.wait_for_function('window.testCopied !== undefined')
+            copied.append(page.evaluate('window.testCopied'))
+        fragment = page.evaluate('location.hash')
+        self.assertEqual(copied, [URL + fragment, URL + '?view=json' + fragment])
+
     def test_copy_share_link_offers_the_link_in_russian_when_both_clipboard_methods_fail(self):
         self.page.evaluate('''Object.defineProperty(navigator, 'clipboard', {configurable: true, value: undefined});
         document.execCommand = () => false;
@@ -1044,6 +1060,53 @@ class OptionalFieldsTests(unittest.TestCase):
         self.assertEqual(page.evaluate('location.href'), agent)
         self.assertEqual(self.storage(page), before)
 
+    def test_an_agent_link_shows_no_form_and_saves_nothing_while_its_link_is_read(self):
+        link = self.sender_link()
+        page = self.new_page({'name': 'Receiver Person'})
+        before = self.storage(page)
+        # Decompression yields nothing until the test calls testRelease(), so the link stays being read.
+        page.add_init_script('''{
+          const Real = window.DecompressionStream;
+          const gate = new Promise(resolve => { window.testRelease = resolve; });
+          window.DecompressionStream = class {
+            constructor(format) {
+              const inner = new Real(format);
+              this.writable = inner.writable;
+              this.readable = inner.readable.pipeThrough(new TransformStream({
+                async transform(chunk, controller) { await gate; controller.enqueue(chunk); },
+              }));
+            }
+          };
+        }''')
+        self.open_link(page, self.agent_link(link))
+        page.evaluate('''() => {
+          const name = document.getElementById('name');
+          if (name) { name.value = 'Typed Person'; name.dispatchEvent(new Event('change', {bubbles: true})); }
+        }''')
+        form_while_reading = page.evaluate("!!document.getElementById('blockForm')")
+        page.evaluate('window.testRelease()')
+        expect(page.locator('#machineView')).to_be_visible()
+        self.assertFalse(form_while_reading)
+        self.assertEqual(self.storage(page), before)
+
+    def test_an_agent_link_shows_text_without_problems_signed_with_the_saved_name(self):
+        link = self.sender_link()
+        subject = self.page.locator('#subject').input_value()
+        body = self.page.locator('#body').input_value()
+        text = self.machine_view(self.new_page({'name': 'Receiver Person'}), self.agent_link(link, 'text'))
+        self.assertEqual(text, '\n'.join([
+            'To: ' + self.page.locator('#emailSupport').input_value(), 'Subject: ' + subject, '',
+            body.replace('Sender Person', 'Receiver Person'),
+        ]))
+
+    def test_an_agent_link_of_a_draft_without_recipients_is_incomplete(self):
+        self.sender_link()
+        for checkbox in ['sendSupport', 'sendJeff', 'sendCustom']:
+            self.page.locator(f'#{checkbox}').set_checked(False)
+        self.address_link(self.page, lambda decoded: decoded['state'].get('email', {}).get('to') == [])
+        output = json.loads(self.machine_view(self.new_page({'name': 'Receiver Person'}), self.agent_link(self.page.evaluate('location.href'))))
+        self.assertEqual((output['to'], output['complete'], output['problems']), ([], False, ['No recipient is selected.']))
+
     def test_an_agent_link_shows_text_with_its_problems_and_keeps_the_name_placeholder_without_a_saved_name(self):
         self.sender_link()
         self.page.locator('#date').fill('')
@@ -1090,13 +1153,14 @@ class OptionalFieldsTests(unittest.TestCase):
         output = json.loads(self.machine_view(self.new_page(), self.agent_link(link)))
         self.assertEqual(output['problems'], ['Some parts of this link could not be restored: template, field “station”'])
 
-    def test_an_agent_link_counts_a_required_name_as_empty_only_without_a_saved_name(self):
+    def test_an_agent_link_does_not_count_a_required_name_as_empty_without_a_saved_name(self):
         self.apply_template('Late block', 'Hello.\n\n{{req:name}}')
         self.page.locator('#name').fill('Sender Person')
         self.page.locator('#name').blur()
         decoded = self.address_link(self.page, lambda decoded: decoded['state'].get('email', {}).get('body') == 'Hello.\n\n{{name}}')
         agent = self.agent_link(self.page.evaluate('location.href'))
-        self.assertEqual(json.loads(self.machine_view(self.new_page(), agent))['problems'], ['Required field “name” is empty.'])
+        output = json.loads(self.machine_view(self.new_page(), agent))
+        self.assertEqual((output['body'], output['complete'], output['problems']), ('Hello.\n\n{{name}}', True, []))
         output = json.loads(self.machine_view(self.new_page({'name': 'Receiver Person'}), agent))
         self.assertEqual((output['body'], output['complete'], output['problems']), ('Hello.\n\nReceiver Person', True, []))
 
