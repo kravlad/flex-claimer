@@ -16,11 +16,8 @@
   $('type').value = typeMenu.firstKey;typeMenu.sync();
   let language = 'en';
   const staticText = [...document.querySelectorAll('[data-i18n]')].map(el=>({el,source:el.textContent}));
-  const translatedAttributes = [
-    ...[...document.querySelectorAll('[data-i18n-placeholder]')].map(el=>({el,attribute:'placeholder',source:el.getAttribute('placeholder')})),
-    ...[...document.querySelectorAll('[data-i18n-aria]')].map(el=>({el,attribute:'aria-label',source:el.getAttribute('aria-label')})),
-    ...[...document.querySelectorAll('[data-i18n-title]')].map(el=>({el,attribute:'title',source:el.getAttribute('title')}))
-  ];
+  const translatedAttributes = [['data-i18n-placeholder','placeholder'],['data-i18n-aria','aria-label'],['data-i18n-title','title']]
+    .flatMap(([selector,attribute])=>[...document.querySelectorAll(`[${selector}]`)].map(el=>({el,attribute,source:el.getAttribute(attribute)})));
   const dynamicText = new Map();
   const t = text => language === 'ru' ? (russian[text] ?? text) : text;
   function setUiText(id,source,suffix='') {
@@ -234,56 +231,72 @@
   document.addEventListener('keydown',event=>{
     if(event.key==='Escape'&&copyMenu.open){event.preventDefault();copyMenu.open=false;copyToggle.focus();}
   });
+  // Shared flow of the Copy and Share actions: validates the email, awaits `action()`, then shows `successMessage`.
+  // `action` resolves to `false` when it did not finish the job (missing recipients, manual copy fallback) and has already
+  // reported why, so no success message is shown; any other result counts as success. A rejection goes to `onError(error)`,
+  // or is rethrown when no `onError` is given.
+  async function runEmailAction(action,successMessage,onError=error=>{throw error;}){
+    if(!validate())return;
+    try{
+      if(await action()===false)return;
+    }catch(error){onError(error);return;}
+    setUiText('actionStatus',successMessage);
+  }
   async function copyEmail(format='text'){
     copyMenu.open=false;copyToggle.focus();
-    if(!validate())return;
-    let text=$('body').value;
-    if(format==='object'){
-      const to=validatedRecipients();
-      if(!to)return;
-      text=JSON.stringify({to,subject:$('subject').value,body:text});
-    }else if(format==='line')text=JSON.stringify(text);
-    if(format!=='text')text=text.replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
-    try {
-      if(!navigator.clipboard?.writeText)throw new Error('Clipboard API unavailable');
-      await navigator.clipboard.writeText(text);
-    } catch {
-      const temp=document.createElement('textarea');temp.value=text;temp.style.cssText='position:fixed;top:0;left:0;opacity:0';temp.setAttribute('readonly','');document.body.appendChild(temp);temp.select();temp.setSelectionRange(0,temp.value.length);
-      let success=false;try {success=document.execCommand('copy');}catch{}temp.remove();
-      if(!success){
-        if(format!=='text'){
-          window.prompt(t('Copy this JSON using Ctrl/Cmd+C:'),text);
-          setUiText('actionStatus','Automatic copying is unavailable. Copy the JSON from the dialog.');
-        }else{
-          $('body').focus();$('body').select();setUiText('actionStatus','The text is selected. Copy it using the menu or Ctrl/Cmd+C.');
-        }
-        return;
-      }
-    }
     const message=format==='object'?'Email copied as a JSON object.':format==='line'?'Email body copied as a single-line JSON string.':'Email body copied.';
-    setUiText('actionStatus',message);
+    await runEmailAction(async()=>{
+      let text=$('body').value;
+      if(format==='object'){
+        const to=validatedRecipients();
+        if(!to)return false;
+        text=JSON.stringify({to,subject:$('subject').value,body:text});
+      }else if(format==='line')text=JSON.stringify(text);
+      if(format!=='text')text=text.replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
+      try {
+        if(!navigator.clipboard?.writeText)throw new Error('Clipboard API unavailable');
+        await navigator.clipboard.writeText(text);
+      } catch {
+        const temp=document.createElement('textarea');temp.value=text;temp.style.cssText='position:fixed;top:0;left:0;opacity:0';temp.setAttribute('readonly','');document.body.appendChild(temp);temp.select();temp.setSelectionRange(0,temp.value.length);
+        let success=false;try {success=document.execCommand('copy');}catch{}temp.remove();
+        if(!success){
+          if(format!=='text'){
+            window.prompt(t('Copy this JSON using Ctrl/Cmd+C:'),text);
+            setUiText('actionStatus','Automatic copying is unavailable. Copy the JSON from the dialog.');
+          }else{
+            $('body').focus();$('body').select();setUiText('actionStatus','The text is selected. Copy it using the menu or Ctrl/Cmd+C.');
+          }
+          return false;
+        }
+      }
+    },message);
   }
   $('copy').addEventListener('click',()=>copyEmail());
   $('copyOneLine').addEventListener('click',()=>copyEmail('line'));
   $('copyJson').addEventListener('click',()=>copyEmail('object'));
   // Share button: shown only where the browser can open the OS share menu; checked once at page load.
   if(typeof navigator.share==='function')$('share').hidden=false;
-  // Keeps only the icon matching the platform's own share control (Apple's or the generic one).
-  $('share').querySelector(`[data-icon=${/^Mac|^(iPhone|iPad|iPod)$/.test(navigator.platform)?'dots':'apple'}]`).remove();
+  // True for macOS, iOS and iPadOS, whose share control uses Apple's own icon (`navigator.platform` is "Mac…" or "iPhone"/"iPad"/"iPod").
+  const isApplePlatform=platform=>/^Mac|^(iPhone|iPad|iPod)$/.test(platform);
+  // Keeps only the icon matching the platform's own share control (Apple's or the generic one); removes every other icon.
+  const shareIcon=isApplePlatform(navigator.platform)?'apple':'dots';
+  for(const icon of $('share').querySelectorAll('[data-icon]'))if(icon.dataset.icon!==shareIcon)icon.remove();
   // Opens the OS share menu with the email body only (no recipients or subject), after the same validation as Copy text.
-  // A cancelled menu (AbortError) is not an error. While a call is pending, further taps are ignored without any visual change.
+  // A cancelled menu (AbortError) is not an error; any other rejection points to Copy text. While a call is pending,
+  // further taps are ignored without any visual change.
   let sharing=false;
-  async function shareEmail(){
-    if(sharing||!validate())return;
-    setUiText('actionStatus','');
-    sharing=true;
-    try{
-      await navigator.share({text:$('body').value});
-      setUiText('actionStatus','Email body shared.');
-    }catch(error){if(error.name!=='AbortError')setUiText('actionStatus','Sharing is unavailable. Use Copy text.');}
-    finally{sharing=false;}
+  async function shareEmailBody(){
+    if(sharing)return;
+    await runEmailAction(async()=>{
+      setUiText('actionStatus','');
+      sharing=true;
+      try{await navigator.share({text:$('body').value});}
+      finally{sharing=false;}
+    },'Email body shared.',error=>{
+      if(!(error instanceof DOMException&&error.name==='AbortError'))setUiText('actionStatus','Sharing is unavailable. Use Copy text.');
+    });
   }
-  $('share').addEventListener('click',shareEmail);
+  $('share').addEventListener('click',shareEmailBody);
   $('blockForm').addEventListener('submit',event=>{event.preventDefault();$('createEmail').click();});
   applyLanguage();updateRecipientHint();loadEditor();render();
 })();

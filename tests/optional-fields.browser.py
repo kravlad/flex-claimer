@@ -77,6 +77,7 @@ class OptionalFieldsTests(unittest.TestCase):
         self.assertEqual(self.page.locator('#templateSubject').input_value(), subject)
 
     def copy_action(self, action):
+        """Open the Copy menu and select the given action button (an element id)."""
         toggle = self.page.locator('#copyMenu > summary')
         self.assertEqual(toggle.count(), 1)
         toggle.click()
@@ -95,6 +96,7 @@ class OptionalFieldsTests(unittest.TestCase):
             window.testShares.push(JSON.parse(JSON.stringify(data)));
             if (mode === 'abort') return Promise.reject(new DOMException('Cancelled', 'AbortError'));
             if (mode === 'error') return Promise.reject(new DOMException('Denied', 'NotAllowedError'));
+            if (mode === 'undefined-rejection') return Promise.reject(undefined);
             return mode === 'pending' ? new Promise(() => {{}}) : Promise.resolve();
           }};
         }})();''')
@@ -209,6 +211,7 @@ class OptionalFieldsTests(unittest.TestCase):
 
 
     def mailto(self):
+        """Return the last mailto: URL requested by Create email, or None."""
         return self.page.evaluate('window.testMailto || null')
 
     def test_date_is_optional_or_required_per_template(self):
@@ -722,6 +725,18 @@ class OptionalFieldsTests(unittest.TestCase):
                 self.load_with_share(share)
                 self.assertEqual(self.page.locator('#share').is_visible(), shown)
 
+    def test_copy_text_and_create_email_work_without_a_share_api(self):
+        self.load_with_share(None)
+        self.page.evaluate('''Object.defineProperty(navigator, 'clipboard', {
+          configurable: true, value: {writeText: async text => {window.testCopied = text;}}
+        });''')
+        self.page.locator('#body').fill('Edited by hand')
+        self.copy_action('copy')
+        self.assertEqual(self.page.evaluate('window.testCopied'), 'Edited by hand')
+        self.assertEqual(self.page.locator('#actionStatus').inner_text(), 'Email body copied.')
+        self.page.locator('#createEmail').click()
+        self.assertIn('mailto:', self.mailto())
+
     def test_share_passes_only_the_current_email_body(self):
         self.load_with_share()
         for recipient in ['sendSupport', 'sendJeff', 'sendCustom']:
@@ -754,23 +769,32 @@ class OptionalFieldsTests(unittest.TestCase):
 
     def test_share_refuses_what_copy_text_refuses_and_shares_nothing(self):
         def missing_date():
+            """Clear the required date."""
             self.page.locator('#date').fill('')
 
         def details_changed_after_edit():
+            """Hand-edit the body, then change a detail so the email is out of date."""
             self.page.locator('#body').fill('Edited by hand')
             self.page.locator('#date').fill('2026-10-02')
             self.assertTrue(self.page.locator('#pendingNotice').is_visible())
 
         def empty_body():
+            """Clear the email body."""
             self.page.locator('#body').fill('')
 
+        def empty_subject():
+            """Clear the email subject."""
+            self.page.locator('#subject').fill('')
+
         def remaining_variable():
+            """Leave an unreplaced template variable in the body."""
             self.page.locator('#body').fill('Hello {{station}}')
 
         cases = [
             (missing_date, 'Check the highlighted fields, then select “Create email”.'),
             (details_changed_after_edit, 'The details have changed. Select “Update from template”, then review the email.'),
             (empty_body, 'Enter an email subject and body.'),
+            (empty_subject, 'Enter an email subject and body.'),
             (remaining_variable, 'The email still contains template variables. Replace them with actual values.'),
         ]
         for prepare, message in cases:
@@ -787,6 +811,7 @@ class OptionalFieldsTests(unittest.TestCase):
         self.assertFalse(self.page.locator('#date').evaluate('el => el.checkValidity()'))
 
     def share_and_settle(self):
+        """Tap Share and wait until exactly one share call has been recorded."""
         self.page.locator('#share').click()
         self.page.wait_for_function('window.testShares.length === 1')
 
@@ -812,6 +837,11 @@ class OptionalFieldsTests(unittest.TestCase):
                 self.page.locator('#language').select_option('ru')
                 self.assertEqual(self.page.locator('#actionStatus').inner_text(), russian)
                 self.page.locator('#language').select_option('en')
+
+    def test_a_share_rejection_without_an_error_object_points_to_copy_text(self):
+        self.load_with_share('undefined-rejection')
+        self.share_and_settle()
+        self.assertEqual(self.page.locator('#actionStatus').inner_text(), 'Sharing is unavailable. Use Copy text.')
 
     def test_taps_while_the_share_menu_is_pending_do_nothing(self):
         self.load_with_share('pending')
