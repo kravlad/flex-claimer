@@ -119,3 +119,15 @@ During the work:
 ## Suggested skills
 
 `code-review`, `review-feedback`, `code-quality`, `investigation`.
+
+## Review
+
+- Branch: `feat/own-templates`
+- Fixed point: `fed7fa8`
+- Reviewed commit: `30f27d6`
+- Fix decision: Fix all confirmed findings
+- Fix commits: `d89fc54`
+
+Findings fixed elsewhere, as proposed: a share link made from an own template reopens as an edit of
+"Custom template" (#22), and `setItems` keeps a selected key whose leaf is gone (#21). `idOf`, named in
+"Work" above, was removed by the fix commit.
