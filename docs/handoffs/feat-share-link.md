@@ -48,20 +48,22 @@ Resolved with the user before or during implementation:
 
 - `test_copy_menu_supports_keyboard_and_dismissal` tabs 5 times instead of 4: the new menu
   item adds one tab stop.
-- A `name` entry in a received link is reported as "field “name”" in the notice rather than
-  dropped silently (the page never writes it).
+- A `name` entry in a received link is dropped silently (the page never writes it); the first
+  version reported it as "field “name”", and review fix `167f3f7` changed that.
 - A `block` entry in `fields` is rejected (via `validDefault`); the page never writes it,
   because `block` is not a field.
 - The `email` part is written but not applied on opening; it is for #16.
+- Review fix `167f3f7`: `replaceName` replaces only whole-word occurrences of the sender's name
+  (the spec says "every occurrence"), so a short name inside other words (for example `Al` in
+  `Also`) stays as typed; it also replaces the name in touched field values, as "The state never
+  holds the sender's name" requires.
+- Review fix `167f3f7`: a link pasted into an open tab reloads the page (`hashchange`), which
+  the spec does not ask for.
 
 ## Risks for the reviewer
 
-- `replaceName` replaces every substring occurrence of the sender's name, as the spec says;
-  a short name inside other words (for example `Al` in `Also`) becomes `{{name}}` too.
-- After a damaged link is shown, the address bar is rewritten with the current draft, so a
-  reload no longer shows the notice.
-- Pasting another link into the same tab changes only the fragment; nothing listens to
-  `hashchange`, so it applies only after a reload.
+- A damaged link stays in the address bar until the first edit (review fix `167f3f7`), so a
+  reload shows its notice again.
 - Check that the link never carries the sender's name or language, and that opening a link
   writes nothing to localStorage (both are covered by browser tests).
 - The test seams (module interface in node, the built page in the browser) came from the
@@ -101,9 +103,10 @@ Resolved with the user before or during implementation:
   `texts.partly` holds the "Some parts of this link could not be restored: " line, shared by the form
   notice and the machine view.
 - `src/app.js`: `openShareLink` is split into decoding and `applyShareLink(decoded, name)`, which
-  returns `{applied, problems}`. `?view=json` / `?view=text` runs `showMachineView`, which applies the
-  link to the hidden form (no storage or address writes) and replaces the body with `<pre id="machineView">`.
-  Copy JSON link (`#copyAgentLink`) shares `copyShareLink(agent)` with Copy share link.
+  returns `{applied, problems}`. `?view=json` / `?view=text` shows the machine view, built from the link
+  and the templates alone before the form is wired (review fix `33507e9`; since the branch review it is
+  `FlexShareLink.machineInput` and `src/machine-view.js`), with no storage or address writes; it replaces
+  the body with `<pre id="machineView">`. Copy JSON link (`#copyAgentLink`) shares `copyShareLink(agent)` with Copy share link.
 - `src/index.html`: the new copy menu item. `translations/ru.json`: 2 new strings.
 - Tests: `tests/share-link.test.mjs` (12 new tests), `tests/optional-fields.browser.py` (9 new tests),
   `tests/README.md`.
@@ -130,20 +133,26 @@ Resolved with the user during implementation:
 
 - The spec and the ticket name the item "Copy agent link"; it is "Copy JSON link" (user's choice). Code
   identifiers keep the glossary term (`copyAgentLink`, `agent_link`).
-- The plan foresaw extracting the email generation out of `render()`; not needed: the machine view
-  compares with the hidden form's own subject and body after the link is applied.
+- The plan foresaw extracting the email generation out of `render()`; review fix `33507e9` did it
+  (`FlexTemplating.email`, with `FlexTemplating.leftVariables`), so the machine view regenerates the email
+  from the templates.
 - `complete` follows the spec literally: link reading errors and the mismatch warning alone do not make
   it false; a link that could not be read has no recipients, so it is incomplete anyway.
-- A required `name` field counts as empty when the reading browser has no saved name.
-- Template notes (`templateUpdated`, `typeRemoved`) are not in `problems`; the mismatch warning covers a
-  changed template.
+- A required `name` field never counts as empty (review fix `33507e9`): without a saved name the
+  `{{name}}` placeholder stays for the agent to sign.
+- The `templateUpdated` note is not in `problems`; the mismatch warning covers a changed template. Since the
+  branch review, the `typeRemoved` note is (`texts.notes.typeRemoved`).
+- Review fix `33507e9`: copied share and agent links drop the page's own query (the spec says "the full page
+  URL"), so a link carries only its own view.
+- Review fix `33507e9`: the build warns about UI texts without a Russian translation (`scripts/ui-strings.mjs`),
+  which the spec does not ask for.
 - Any `view` value other than `json` and `text` opens the form.
 - The existing `texts` node test is extended with `partly`.
 
 ## Risks for the reviewer
 
-- `showMachineView` sets the hidden name input and adds `name` to the touched fields; check that nothing
-  saves preferences in the machine view (no events fire; a browser test checks storage).
+- The machine view never touches the form; check that nothing saves preferences in the machine view (a
+  browser test checks storage).
 - The leftover-variable check uses the form's send check pattern `\{\{[^{}]+\}\}`; a saved name that
   itself contains `{{…}}` would be reported.
 - The text view of an empty email ends with `Subject: `, an empty line and an empty body.

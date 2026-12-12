@@ -320,8 +320,8 @@ test('openTemplate opens valid template text of a type that no longer exists as 
 test('openTemplate reports invalid template text as a template problem and still selects a known type', () => {
   assert.deepEqual(plain(shareLink.openTemplate({key: 'late', subject: 'Broken {{#if station}}', body: 'Body'}, builtins)),
     {key: 'late', problem: {part: 'template'}});
-  const rejectAll = () => ({message: 'Template error: ', detail: 'test'});
-  assert.deepEqual(plain(shareLink.openTemplate({key: 'late', subject: 'Fine', body: 'Fine'}, builtins, rejectAll)),
+  // Text that parses but fails the page's template check (conflicting defaults) is a template problem too.
+  assert.deepEqual(plain(shareLink.openTemplate({key: 'late', subject: '{{date "2026-01-01"}}', body: '{{date "2026-01-02"}}'}, builtins)),
     {key: 'late', problem: {part: 'template'}});
 });
 
@@ -390,6 +390,14 @@ test('machineOutput warns when the stored email differs from the current templat
   const output = plain(shareLink.machineOutput({email: storedEmail, name: 'Ann', mismatch: true}));
   assert.equal(output.complete, true);
   assert.deepEqual(output.problems, ['The stored email differs from what the current template generates.']);
+});
+
+test('machineOutput adds the text of each note after the parts not restored and before the missing fields, and keeps the email complete', () => {
+  const output = plain(shareLink.machineOutput({email: storedEmail, name: 'Ann', problems: [{part: 'edits'}], notes: ['typeRemoved']}));
+  assert.equal(output.complete, true);
+  assert.deepEqual(output.problems, ['Some parts of this link could not be restored: manual edits', 'The issue type from this link no longer exists. Its template opened as Custom.']);
+  const missing = plain(shareLink.machineOutput({email: storedEmail, name: 'Ann', missing: ['date'], notes: ['typeRemoved']}));
+  assert.deepEqual(missing.problems, ['The issue type from this link no longer exists. Its template opened as Custom.', 'Required field “date” is empty.']);
 });
 
 test('machineOutput of a link that could not be read is an empty incomplete email with the reading error first', () => {
@@ -476,4 +484,104 @@ test('machineFormats names the formats formatMachine writes: json and text', () 
 
 test('formatMachine refuses a format it does not write', () => {
   assert.throws(() => shareLink.formatMachine(machine, 'xml'), {name: 'RangeError', message: 'Unknown machine view format: xml'});
+});
+
+test('wholeLinkProblem returns the first problem that kept the whole link from opening, and nothing for part problems', () => {
+  assert.deepEqual(plain(shareLink.wholeLinkProblem([{part: 'email'}, {part: 'version', version: '2'}, {part: 'link'}])), {part: 'version', version: '2'});
+  assert.deepEqual(plain(shareLink.wholeLinkProblem([{part: 'compression'}])), {part: 'compression'});
+  assert.equal(shareLink.wholeLinkProblem([{part: 'email'}, {part: 'field', key: 'date'}]), undefined);
+  assert.equal(shareLink.wholeLinkProblem([]), undefined);
+});
+
+const emailText = {overnight: 'overnight', endingAt: 'ending at', stationLabel: 'Station:', detailsLabel: 'Details:', signoff: 'Thanks,'};
+const inputBuiltins = {
+  late: {subject: 'Late {{date}}', body: 'Hi', label: 'Late'},
+  signed: {subject: 'Hello', body: 'Hi {{name}}', label: 'Signed'},
+  need: {subject: 'Need {{req:date}}', body: 'At {{req:station}} {{details "none"}} {{req:name}}', label: 'Need'},
+};
+// The input of machineInput with the built-in templates, no saved templates and the first type 'late', unless overridden.
+const inputOptions = (options = {}) => ({templates: {}, builtins: inputBuiltins, firstKey: 'late', name: 'Ann', emailText, ...options});
+const lateEmail = {to: ['support@example.com'], subject: 'Late January 2, 2026', body: 'Hi\n\nThanks,'};
+
+test('machineInput of a link that could not be opened as a whole returns only the name and the problems', () => {
+  const problems = [{part: 'version', version: '2'}];
+  assert.deepEqual(plain(shareLink.machineInput({state: {}, problems}, inputOptions())), {name: 'Ann', problems});
+});
+
+test('machineInput opens a built-in marker as the current built-in text, even over a saved template of that type', () => {
+  const decoded = {state: {template: lateMarker, fields: {date: '2026-01-02'}, email: lateEmail}, problems: []};
+  const saved = {late: {subject: 'Saved {{date}}', body: 'Saved'}};
+  assert.deepEqual(plain(shareLink.machineInput(decoded, inputOptions({templates: saved}))), {name: 'Ann', email: lateEmail, problems: [], missing: [], mismatch: false});
+});
+
+test('machineInput opens template text carried by the link, ignoring the built-in and the saved template', () => {
+  const template = {key: 'late', subject: 'Mine {{date}}', body: 'Own'};
+  const email = {to: [], subject: 'Mine January 2, 2026', body: 'Own\n\nThanks,'};
+  const decoded = {state: {template, fields: {date: '2026-01-02'}, email}, problems: []};
+  const saved = {late: {subject: 'Saved {{date}}', body: 'Saved'}};
+  assert.equal(shareLink.machineInput(decoded, inputOptions({templates: saved})).mismatch, false);
+});
+
+test('machineInput without a template in the link uses the saved template of the first type, else its built-in one', () => {
+  const email = {to: [], subject: 'Saved January 2, 2026', body: 'Saved\n\nThanks,'};
+  const decoded = {state: {fields: {date: '2026-01-02'}, email}, problems: []};
+  const saved = {late: {subject: 'Saved {{date}}', body: 'Saved'}};
+  assert.equal(shareLink.machineInput(decoded, inputOptions({templates: saved})).mismatch, false);
+  assert.equal(shareLink.machineInput(decoded, inputOptions()).mismatch, true);
+  const builtin = {state: {fields: {date: '2026-01-02'}, email: lateEmail}, problems: []};
+  assert.equal(shareLink.machineInput(builtin, inputOptions()).mismatch, false);
+});
+
+test('machineInput puts the template problem of an unusable template first and opens the first type', () => {
+  const template = {key: 'removedType', builtin: '0123abcd'};
+  const decoded = {state: {template, fields: {date: '2026-01-02'}, email: lateEmail}, problems: [{part: 'email'}]};
+  const result = shareLink.machineInput(decoded, inputOptions());
+  assert.deepEqual(plain(result.problems), [{part: 'template'}, {part: 'email'}]);
+  assert.equal(result.mismatch, false);
+});
+
+test('machineInput notes a removed type for template text of a type that no longer exists, and no note for a changed built-in template', () => {
+  const removed = {state: {template: {key: 'removedType', subject: 'Old {{date}}', body: 'Old'}, fields: {date: '2026-01-02'}}, problems: []};
+  assert.deepEqual(plain(shareLink.machineInput(removed, inputOptions()).notes), ['typeRemoved']);
+  const changed = {state: {template: {key: 'late', builtin: '00000000'}, fields: {date: '2026-01-02'}}, problems: []};
+  assert.equal('notes' in shareLink.machineInput(changed, inputOptions()), false);
+});
+
+test('machineInput takes the defaults of the template for the fields the link does not carry', () => {
+  const email = {to: [], subject: 'Need January 2, 2026', body: 'At Main none'};
+  const decoded = {state: {template: {key: 'need', builtin: shareLink.fingerprint(inputBuiltins.need.subject, inputBuiltins.need.body)}, fields: {date: '2026-01-02', station: 'Main'}, email}, problems: []};
+  assert.equal(shareLink.machineInput(decoded, inputOptions()).mismatch, false);
+  const changed = {...decoded, state: {...decoded.state, email: {...email, body: 'At Main other'}}};
+  assert.equal(shareLink.machineInput(changed, inputOptions()).mismatch, true);
+});
+
+test('machineInput lists the required fields that are empty, never the name', () => {
+  const template = {key: 'need', builtin: shareLink.fingerprint(inputBuiltins.need.subject, inputBuiltins.need.body)};
+  const decoded = {state: {template, fields: {station: '  '}}, problems: []};
+  assert.deepEqual(plain(shareLink.machineInput(decoded, inputOptions()).missing), ['date', 'station']);
+  const filled = {state: {template, fields: {date: '2026-01-02', station: 'Main'}}, problems: []};
+  assert.deepEqual(plain(shareLink.machineInput(filled, inputOptions()).missing), []);
+});
+
+test('machineInput reports a mismatch when the stored email differs from what the template generates', () => {
+  const email = {...lateEmail, subject: 'Late January 3, 2026'};
+  const decoded = {state: {template: lateMarker, fields: {date: '2026-01-02'}, email}, problems: []};
+  assert.equal(shareLink.machineInput(decoded, inputOptions()).mismatch, true);
+});
+
+test('machineInput reports no mismatch for a link with hand edits or without an email', () => {
+  const email = {...lateEmail, subject: 'Late January 3, 2026'};
+  const edited = {state: {template: lateMarker, fields: {date: '2026-01-02'}, edits: {subject: 'Late January 3, 2026', body: 'Hi'}, email}, problems: []};
+  assert.equal(shareLink.machineInput(edited, inputOptions()).mismatch, false);
+  const bare = {state: {template: lateMarker, fields: {date: '2026-01-02'}}, problems: []};
+  assert.equal(shareLink.machineInput(bare, inputOptions()).mismatch, false);
+});
+
+test('machineInput regenerates the email with the name placeholder when the stored email carries it, so no name counts as a difference', () => {
+  const template = {key: 'signed', builtin: shareLink.fingerprint('Hello', 'Hi {{name}}')};
+  const stored = body => ({state: {template, email: {to: [], subject: 'Hello', body}}, problems: []});
+  assert.equal(shareLink.machineInput(stored('Hi {{name}}'), inputOptions()).mismatch, false);
+  assert.equal(shareLink.machineInput(stored('Hi {{name}}'), inputOptions({name: ''})).mismatch, false);
+  assert.equal(shareLink.machineInput(stored('Hi'), inputOptions()).mismatch, false);
+  assert.equal(shareLink.machineInput(stored('Hi Ann'), inputOptions()).mismatch, true);
 });

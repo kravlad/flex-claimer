@@ -15,7 +15,7 @@
   }
 
   // Calls replace with the trimmed name; an empty or whitespace-only name leaves the text unchanged.
-  function withName(text, name, replace) {
+  function ifNamed(text, name, replace) {
     const trimmed = name.trim();
     return trimmed ? replace(trimmed) : text;
   }
@@ -23,7 +23,7 @@
   // The sender's name never travels: before encoding, every whole-word occurrence of the trimmed name
   // becomes {{name}}; a letter or digit (any script) next to it means it is part of another word.
   function replaceName(text, name) {
-    return withName(text, name, trimmed => {
+    return ifNamed(text, name, trimmed => {
       const escaped = trimmed.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
       return text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'gu'), '{{name}}');
     });
@@ -32,7 +32,7 @@
   // The receiver's own trimmed name fills every {{name}} placeholder of an opened link.
   // Without a name the placeholder stays visible, so the receiver sees what is missing.
   function fillName(text, name) {
-    return withName(text, name, trimmed => text.split('{{name}}').join(trimmed));
+    return ifNamed(text, name, trimmed => text.split('{{name}}').join(trimmed));
   }
 
   // Runs bytes through a CompressionStream or DecompressionStream and collects the output.
@@ -93,53 +93,69 @@
     return root.FlexTemplating.validDefault(key, value);
   }
 
-  // Each part of a decoded state is checked on its own. A checker returns the part as plain data
-  // with only its known properties, or undefined when the part is invalid. A checker may also
-  // keep the valid entries of a part and add a problem for each entry it drops.
-  const checkers = {
+  // The parts of a state, each with its check and its label. Each part of a decoded state is checked on its own:
+  // check returns the part as plain data with only its known properties, or undefined when the part is invalid,
+  // and may also keep the valid entries of a part and add a problem for each entry it drops. The label names a
+  // part that could not be restored (an English text the page translates, see texts.parts).
+  const stateParts = {
     // A built-in template travels as its key and fingerprint; a custom one carries its sources.
     // Whether the key exists or the sources are valid templates is left to the page.
-    template(value) {
-      if (!isObject(value) || !isString(value.key) || !value.key) return undefined;
-      if (isString(value.builtin) && /^[0-9a-f]{8}$/.test(value.builtin)) return {key: value.key, builtin: value.builtin};
-      if (isString(value.subject) && isString(value.body)) return {key: value.key, subject: value.subject, body: value.body};
-      return undefined;
+    template: {
+      label: 'template',
+      check(value) {
+        if (!isObject(value) || !isString(value.key) || !value.key) return undefined;
+        if (isString(value.builtin) && /^[0-9a-f]{8}$/.test(value.builtin)) return {key: value.key, builtin: value.builtin};
+        if (isString(value.subject) && isString(value.body)) return {key: value.key, subject: value.subject, body: value.body};
+        return undefined;
+      },
     },
     // Field values by key; each entry is checked on its own so one bad value drops only itself.
     // A name entry is dropped silently: the sender's name never travels.
-    fields(value, problems) {
-      if (!isObject(value)) return undefined;
-      const fields = {};
-      for (const [key, entry] of Object.entries(value)) {
-        if (key === 'name') continue;
-        if (!validField(key, entry)) problems.push({part: 'field', key});
-        else fields[key] = entry;
-      }
-      return fields;
+    fields: {
+      label: 'field values',
+      check(value, problems) {
+        if (!isObject(value)) return undefined;
+        const fields = {};
+        for (const [key, entry] of Object.entries(value)) {
+          if (key === 'name') continue;
+          if (!validField(key, entry)) problems.push({part: 'field', key});
+          else fields[key] = entry;
+        }
+        return fields;
+      },
     },
     // The subject and body as the sender edited them by hand.
-    edits(value) {
-      if (!isObject(value) || !isString(value.subject) || !isString(value.body)) return undefined;
-      return {subject: value.subject, body: value.body};
+    edits: {
+      label: 'manual edits',
+      check(value) {
+        if (!isObject(value) || !isString(value.subject) || !isString(value.body)) return undefined;
+        return {subject: value.subject, body: value.body};
+      },
     },
     // Which recipient checkboxes are on, and the custom address as typed.
-    recipients(value) {
-      if (!isObject(value) || !isString(value.address)) return undefined;
-      const {support, jeff, custom, address} = value;
-      if (![support, jeff, custom].every(flag => typeof flag === 'boolean')) return undefined;
-      return {support, jeff, custom, address};
+    recipients: {
+      label: 'recipients',
+      check(value) {
+        if (!isObject(value) || !isString(value.address)) return undefined;
+        const {support, jeff, custom, address} = value;
+        if (![support, jeff, custom].every(flag => typeof flag === 'boolean')) return undefined;
+        return {support, jeff, custom, address};
+      },
     },
     // The email the sender's page generated: recipient addresses, subject and body.
-    email(value) {
-      if (!isObject(value) || !Array.isArray(value.to) || !value.to.every(isString)) return undefined;
-      if (!isString(value.subject) || !isString(value.body)) return undefined;
-      return {to: [...value.to], subject: value.subject, body: value.body};
+    email: {
+      label: 'generated email',
+      check(value) {
+        if (!isObject(value) || !Array.isArray(value.to) || !value.to.every(isString)) return undefined;
+        if (!isString(value.subject) || !isString(value.body)) return undefined;
+        return {to: [...value.to], subject: value.subject, body: value.body};
+      },
     },
   };
 
   // English source texts of what the page tells about an opened link, for the page to translate: a link that
   // opens nothing by its problem part, the template notes by the ids openTemplate returns, how a part that
-  // could not be restored is named (keyed like checkers), the name of one field, with {key} for its key, the
+  // could not be restored is named (the labels of stateParts), the name of one field, with {key} for its key, the
   // start of the line that lists the parts not restored, and the status after copying a link, by the kind of
   // link the copy menu copies.
   const texts = {
@@ -152,7 +168,7 @@
       templateUpdated: 'The template was updated after this link was made. The email may differ from what the sender saw.',
       typeRemoved: 'The issue type from this link no longer exists. Its template opened as Custom.',
     },
-    parts: {template: 'template', fields: 'field values', edits: 'manual edits', recipients: 'recipients', email: 'generated email'},
+    parts: Object.fromEntries(Object.entries(stateParts).map(([part, {label}]) => [part, label])),
     field: 'field “{key}”',
     partly: 'Some parts of this link could not be restored: ',
     copied: {
@@ -180,7 +196,7 @@
     }
     if (!isObject(state)) return rejected({part: 'link'});
     const result = {}, problems = [];
-    for (const [part, check] of Object.entries(checkers)) {
+    for (const [part, {check}] of Object.entries(stateParts)) {
       if (!Object.hasOwn(state, part)) continue;
       const value = check(state[part], problems);
       if (value === undefined) problems.push({part});
@@ -189,15 +205,15 @@
     return {state: result, problems};
   }
 
-  // Decides how the page opens a decoded template, given the built-in templates by key and the syntax check
-  // (FlexTemplating.check by default). Returns plain data: the key to select, the template that overrides it
+  // Decides how the page opens a decoded template, given the built-in templates by key; template text is
+  // checked with FlexTemplating.check. Returns plain data: the key to select, the template that overrides it
   // on this page only, and a note id when the page should tell something ('templateUpdated': the built-in
   // text changed since the link was made; 'typeRemoved': the text of a type that no longer exists opened
   // as the custom type). Text that fails the check, or a built-in marker of a type that no longer exists,
   // is not restored: the result holds a template problem, and the key only when the type exists.
-  function openTemplate(template, builtins, check = root.FlexTemplating.check) {
+  function openTemplate(template, builtins) {
     const known = Object.hasOwn(builtins, template.key);
-    if (template.builtin ? !known : check(template.subject, template.body)) {
+    if (template.builtin ? !known : root.FlexTemplating.check(template.subject, template.body)) {
       return known ? {key: template.key, problem: {part: 'template'}} : {problem: {part: 'template'}};
     }
     if (!template.builtin) {
@@ -231,21 +247,55 @@
   // Whether a decode problem kept the whole link from opening ('link', 'version', 'compression'), rather than one part.
   const isWholeLinkProblem = ({part}) => Object.hasOwn(texts.unreadable, part);
 
+  // The first problem that kept the whole link from opening, or undefined when the link opened at least in part.
+  const wholeLinkProblem = problems => problems.find(isWholeLinkProblem);
+
   // The template variables left in the text, as the form's send check finds them (FlexTemplating.leftVariables);
   // the name placeholder is not counted, as an agent may sign the email itself.
   function leftVariables(text) {
     return root.FlexTemplating.leftVariables(text).filter(variable => variable !== '{{name}}');
   }
 
+  // What the machine view needs from a decoded link ({state, problems} as decode returns it), worked out from the link
+  // and the templates alone, as the form would open it: the template as openTemplate chooses it (a link without one
+  // keeps firstKey, the first type, with the browser's saved template for it, else the built-in), and the template's
+  // defaults for the fields the link does not carry. templates and builtins are templates by key, emailText is the
+  // text FlexTemplating.email adds around a template, name is the saved name. The email is regenerated with the name
+  // as the stored email carries it (the placeholder, or none), so the sender's and the reader's names never count as a
+  // difference; an email edited by hand is not compared. The name is never missing: without a saved name the {{name}}
+  // placeholder stays for the agent to sign. Returns the input of machineOutput: {name, problems} for a link that
+  // could not be opened as a whole, else also the stored email, the missing required fields and mismatch, and
+  // notes: ['typeRemoved'] when the template text of a type that no longer exists opened as the custom type (no
+  // notes key otherwise: the 'templateUpdated' note stays out, as mismatch covers a changed template).
+  function machineInput({state: {template, fields = {}, edits, email}, problems}, {templates, builtins, firstKey, name, emailText}) {
+    if (wholeLinkProblem(problems)) return {name, problems};
+    const opened = template ? openTemplate(template, builtins) : {};
+    const key = opened.key || firstKey;
+    const active = opened.template || templates[key] || builtins[key];
+    const storedSignature = email && `${email.subject}\n${email.body}`.includes('{{name}}') ? '{{name}}' : '';
+    const rules = root.FlexTemplating.fields(active.subject, active.body);
+    const values = {...rules.defaults};
+    for (const [field, value] of Object.entries(fields)) values[field] = fillName(value, storedSignature);
+    values.name = storedSignature;
+    const generated = root.FlexTemplating.email(active, values, emailText);
+    return {
+      name, email, problems: opened.problem ? [opened.problem, ...problems] : problems,
+      ...opened.note === 'typeRemoved' && {notes: ['typeRemoved']},
+      missing: rules.required.filter(field => field !== 'name' && !(values[field] ?? '').trim()),
+      mismatch: !!email && !edits && (generated.subject !== email.subject || generated.body !== email.body),
+    };
+  }
+
   // The machine view of an agent link: the email stored in the link, with the saved name filling {{name}}
   // (without one the placeholder stays), whether it is ready to send, and what keeps it from being ready.
   // problems holds the problems of reading the link, as decode and openTemplate report them; noLink tells that the
   // address holds no link at all. Without the email part the output is an empty email, and a link that was read
-  // names the generated email among the parts not restored. missing holds the keys of the
+  // names the generated email among the parts not restored. notes holds the ids of the notes (keys of texts.notes)
+  // the form would show for the link; each adds its text to the problems and does not change complete. missing holds the keys of the
   // required fields left empty on the page that opened the link; mismatch tells that the stored email differs from
   // what the current template generates, a warning that alone keeps the email complete. Returns plain data:
   // {to, subject, body, name, complete, problems}, the shape of "Copy as JSON object" plus three keys.
-  function machineOutput({email: storedEmail, name = '', noLink = false, problems: linkProblems = [], missing = [], mismatch = false}) {
+  function machineOutput({email: storedEmail, name = '', noLink = false, problems: linkProblems = [], notes = [], missing = [], mismatch = false}) {
     const email = storedEmail ?? {to: [], subject: '', body: ''};
     const subject = fillName(email.subject, name), body = fillName(email.body, name);
     const problems = noLink ? [machineTexts.none] : [];
@@ -255,6 +305,7 @@
     // A link that was read but carries no email is a reading problem too: the machine view shows nothing else.
     if (!storedEmail && !noLink && !whole.length && !parts.some(({part}) => part === 'email')) parts.push({part: 'email'});
     if (parts.length) problems.push(describeParts(parts));
+    for (const note of notes) problems.push(texts.notes[note]);
     for (const key of missing) problems.push(machineTexts.missing.replace('{key}', key));
     const variables = leftVariables(`${subject}\n${body}`);
     if (variables.length) problems.push(machineTexts.variables.replace('{list}', variables.join(', ')));
@@ -283,5 +334,5 @@
     return machineWriters[format](output);
   }
 
-  root.FlexShareLink = {fingerprint, replaceName, fillName, encode, decode, openTemplate, describeParts, machineOutput, machineFormats, formatMachine, texts};
+  root.FlexShareLink = {fingerprint, replaceName, fillName, encode, decode, openTemplate, describeParts, wholeLinkProblem, machineInput, machineOutput, machineFormats, formatMachine, texts};
 })(window);

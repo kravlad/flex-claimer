@@ -70,44 +70,9 @@
   } catch {}
   // The name saved in this browser, which fills {{name}} in an opened link, or '' without one.
   const savedName=()=>preferences.name||'';
-  // ?view=json or ?view=text shows the machine view of an agent link instead of the form (see machineOutput in
-  // share-link.js); any other view opens the form.
-  const view=new URLSearchParams(location.search).get('view');
-  const machineFormat=FlexShareLink.machineFormats.includes(view)?view:null;
-  // What the machine view needs from a decoded link, worked out from the link and the templates alone, as the form
-  // would open it: the template as openTemplate chooses it (a link without one keeps the first type, with this
-  // browser's saved template for it), and the template's defaults for the fields the link does not carry. The email
-  // is regenerated with the name as the stored email carries it (the placeholder, or none), so the sender's and the
-  // reader's names never count as a difference; an email edited by hand is not compared. The name is never missing:
-  // without a saved name the {{name}} placeholder stays for the agent to sign.
-  function machineInput({state:{template,fields={},edits,email},problems},name){
-    if(FlexShareLink.texts.unreadable[problems[0]?.part])return {name,problems};
-    const opened=template?FlexShareLink.openTemplate(template,defaults):{};
-    const key=opened.key||typeMenu.firstKey;
-    const active=opened.template||preferences.templates[key]||defaults[key];
-    const storedSignature=email&&`${email.subject}\n${email.body}`.includes('{{name}}')?'{{name}}':'';
-    const rules=FlexTemplating.fields(active.subject,active.body);
-    const values={...rules.defaults};
-    for(const [field,value] of Object.entries(fields))values[field]=FlexShareLink.fillName(value,storedSignature);
-    values.name=storedSignature;
-    const generated=FlexTemplating.email(active,values,emailText);
-    return {
-      name,email,problems:opened.problem?[opened.problem,...problems]:problems,
-      missing:rules.required.filter(field=>field!=='name'&&!(values[field]??'').trim()),
-      mismatch:!!email&&!edits&&(generated.subject!==email.subject||generated.body!==email.body),
-    };
-  }
-  // Replaces the page at once with the machine view of the agent link in the address, so the form is never shown
-  // and takes no input: nothing is saved and the address is not rewritten. The view appears once the link is read.
-  async function showMachineView(format){
-    document.documentElement.lang='en';document.body.replaceChildren();
-    const name=savedName(),fragment=location.hash.slice(1);
-    const input=fragment?machineInput(await FlexShareLink.decode(fragment),name):{name,noLink:true};
-    const output=document.createElement('pre');output.id='machineView';
-    output.textContent=FlexShareLink.formatMachine(FlexShareLink.machineOutput(input),format);
-    document.body.append(output);
-  }
-  if(machineFormat){showMachineView(machineFormat);return;}
+  // ?view=json or ?view=text shows the machine view of an agent link instead of the form; the form is not wired then.
+  const machineFormat=FlexMachineView.format(location.search);
+  if(machineFormat){FlexMachineView.show(machineFormat,{fragment:location.hash.slice(1),name:savedName(),templates:preferences.templates,builtins:defaults,firstKey:typeMenu.firstKey,emailText});return;}
   $('name').value = preferences.name || '';
   $('sendSupport').checked=config.recipients.support.checked;$('sendJeff').checked=config.recipients.jeff.checked;$('sendCustom').checked=false;
   $('emailSupport').value=config.recipients.support.address;
@@ -283,6 +248,7 @@
   const linkMessages=[];
   // The notices' English texts live in share-link.js, next to the checks that report them; the page only translates them.
   const linkTexts=FlexShareLink.texts;
+  // Shows the link messages in #linkNotice, one line each in the current language; hides the notice when there are none.
   function showLinkNotice(){
     $('linkNotice').replaceChildren(...linkMessages.map(message=>{const line=document.createElement('div');line.textContent=message();return line;}));
     $('linkNotice').hidden=!linkMessages.length;
@@ -299,8 +265,8 @@
   // Applies a decoded share link to the form, with name filling the {{name}} placeholders of fields and edits, and
   // shows what it tells about the link. Returns whether the draft was applied.
   function applyShareLink({state:{template,fields={},edits,recipients},problems},name){
-    const unreadable=linkTexts.unreadable[problems[0]?.part];
-    if(unreadable){linkMessages.push(()=>t(unreadable));showLinkNotice();return false;}
+    const unreadable=FlexShareLink.wholeLinkProblem(problems);
+    if(unreadable){linkMessages.push(()=>t(linkTexts.unreadable[unreadable.part]));showLinkNotice();return false;}
     if(template){
       // A built-in marker opens the current built-in text, even over the recipient's saved version; the text of a
       // type that no longer exists opens as the custom template; a template that is not restored leaves a known

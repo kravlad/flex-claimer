@@ -1,58 +1,55 @@
 // Finds the English UI texts of the page, so the build can warn about texts that translations/ru.json does not
 // translate. It sees the texts the page translates by markup (data-i18n, data-i18n-placeholder, data-i18n-aria),
 // the string literals given to t() and setUiText() in the page scripts, and the texts of declared tables of texts
-// (such as FlexShareLink.texts). A text the page passes to them through any other variable is not seen.
+// (such as FlexShareLink.texts). A text the page passes to them through any other variable is not seen, nor is a
+// template literal or a literal inside a nested call, array or object of an argument.
+// The page is read with parse5 (HTML) and acorn with acorn-walk (JavaScript), vendored in vendor/node_modules so the
+// build and the tests need no npm install; they are a real HTML and JavaScript parse, so comments, strings and
+// character references are handled as the browser handles them. A script that does not parse fails the build.
+import {parse as parseHtml} from '../vendor/node_modules/parse5/dist/index.js';
+import {parse} from '../vendor/node_modules/acorn/dist/acorn.mjs';
+import * as walk from '../vendor/node_modules/acorn-walk/dist/walk.mjs';
 
 // The texts of src/index.html the page translates: the text of each data-i18n element, the placeholder of each
-// data-i18n-placeholder element and the aria-label of each data-i18n-aria element, in document order.
+// data-i18n-placeholder element and the aria-label of each data-i18n-aria element, in document order. The text of an
+// element is the text before its first child element or comment, as the browser decodes it (&amp; is "&"). The
+// document is parsed as a browser parses it, so markup inside comments and scripts is not read as elements.
 export function htmlStrings(html) {
   const strings = [];
-  for (const [, , attributes, text] of html.matchAll(/<(\w+)((?:\s[^>]*)?)>([^<]*)/g)) {
-    if (/\sdata-i18n(?![-\w])/.test(attributes)) strings.push(text);
-    const placeholder = /\splaceholder="([^"]*)"/.exec(attributes);
-    if (placeholder && /\sdata-i18n-placeholder(?![-\w])/.test(attributes)) strings.push(placeholder[1]);
-    const label = /\saria-label="([^"]*)"/.exec(attributes);
-    if (label && /\sdata-i18n-aria(?![-\w])/.test(attributes)) strings.push(label[1]);
-  }
+  const visit = node => {
+    if (node.attrs) {
+      const attribute = name => node.attrs.find(attr => attr.name === name)?.value;
+      if (attribute('data-i18n') !== undefined) strings.push(node.childNodes[0]?.nodeName === '#text' ? node.childNodes[0].value : '');
+      if (attribute('data-i18n-placeholder') !== undefined && attribute('placeholder') !== undefined) strings.push(attribute('placeholder'));
+      if (attribute('data-i18n-aria') !== undefined && attribute('aria-label') !== undefined) strings.push(attribute('aria-label'));
+    }
+    // The children of a <template> element are in its content fragment, not in its childNodes.
+    (node.content ?? node).childNodes?.forEach(visit);
+  };
+  visit(parseHtml(html));
   return strings;
 }
 
-// The string literals that stand as a whole argument, or as a branch of a ternary that is the argument, of the call
-// whose "(" is at start - 1: one list per argument. Literals inside nested calls, brackets and template literals are
-// not taken, so $('type') or f('x') in an argument adds nothing.
-function argumentLiterals(code, start) {
-  const args = [[]];
-  let depth = 0, previous = '(';
-  for (let index = start; index < code.length; index++) {
-    const char = code[index];
-    if (char === "'" || char === '"' || char === '`') {
-      let end = index + 1, text = '';
-      for (; end < code.length && code[end] !== char; end++) text += code[end] === '\\' ? code[++end] : code[end];
-      if (depth === 0 && char !== '`' && '(,?:'.includes(previous)) args.at(-1).push(text);
-      index = end;
-      previous = char;
-      continue;
-    }
-    if (/\s/.test(char)) continue;
-    if ('([{'.includes(char)) depth++;
-    else if (')]}'.includes(char)) {
-      if (depth === 0) break;
-      depth--;
-    } else if (char === ',' && depth === 0) args.push([]);
-    previous = char;
-  }
-  return args;
+// The string literals of an argument expression: the literal itself, or the literals of both branches of a ternary,
+// nested ternaries included. Anything else (a template literal, a call, an array, an object, a variable) has none.
+function literalTexts(node) {
+  if (node?.type === 'Literal') return typeof node.value === 'string' ? [node] : [];
+  if (node?.type === 'ConditionalExpression') return [...literalTexts(node.consequent), ...literalTexts(node.alternate)];
+  return [];
 }
 
 // The UI texts a page script passes as literals: the text argument of t(text) and the source argument of
-// setUiText(id, source, suffix), in code order. The suffix is not translated, so it is not taken.
+// setUiText(id, source, suffix), in code order. The suffix is not translated, so it is not taken. Only direct calls
+// of those two names count, not member calls such as x.t(). The page scripts are classic scripts, not modules.
 export function callStrings(code) {
   const textArgument = {t: 0, setUiText: 1};
-  const strings = [];
-  for (const match of code.matchAll(/(?<![\w$.])(t|setUiText)\(/g)) {
-    strings.push(...(argumentLiterals(code, match.index + match[0].length)[textArgument[match[1]]] ?? []));
-  }
-  return strings;
+  const literals = [];
+  walk.simple(parse(code, {ecmaVersion: 'latest', sourceType: 'script'}), {
+    CallExpression({callee, arguments: args}) {
+      if (callee.type === 'Identifier' && Object.hasOwn(textArgument, callee.name)) literals.push(...literalTexts(args[textArgument[callee.name]]));
+    },
+  });
+  return literals.sort((a, b) => a.start - b.start).map(literal => literal.value);
 }
 
 // Every text of a table of texts, nested tables and lists included, in declaration order.

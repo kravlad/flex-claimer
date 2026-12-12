@@ -868,6 +868,7 @@ class OptionalFieldsTests(unittest.TestCase):
         page.goto(link)
 
     def storage(self, page):
+        """Returns every localStorage entry of the page as a dict."""
         return page.evaluate('Object.fromEntries(Object.entries(localStorage))')
 
     def test_a_share_link_opens_the_senders_draft_in_another_browser_without_changing_its_storage(self):
@@ -1152,6 +1153,14 @@ class OptionalFieldsTests(unittest.TestCase):
         })
         output = json.loads(self.machine_view(self.new_page(), self.agent_link(link)))
         self.assertEqual(output['problems'], ['Some parts of this link could not be restored: template, field “station”'])
+
+    def test_an_agent_link_says_when_the_issue_type_of_its_template_no_longer_exists(self):
+        link = self.make_link({
+            'template': {'key': 'removedType', 'subject': 'Old {{station}}', 'body': 'Old body'}, 'fields': {'station': 'Main'},
+            'email': {'to': ['friend@example.com'], 'subject': 'Old Main', 'body': 'Old body'},
+        })
+        output = json.loads(self.machine_view(self.new_page(), self.agent_link(link)))
+        self.assertIn('The issue type from this link no longer exists. Its template opened as Custom.', output['problems'])
 
     def test_an_agent_link_does_not_count_a_required_name_as_empty_without_a_saved_name(self):
         self.apply_template('Late block', 'Hello.\n\n{{req:name}}')
