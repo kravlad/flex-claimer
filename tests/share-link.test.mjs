@@ -93,6 +93,7 @@ test('a built-in template reference survives a compressed share link', async () 
 const parts = [
   ['a custom template with its own subject and body', {template: {key: 'custom', subject: 'Late {{date}}', body: 'Hi, {{name}}'}}],
   ['an own template with its name, subject and body', {template: {key: 'custom', name: 'Мой шаблон 🚚', subject: 'Late {{date}}', body: 'Hi'}}],
+  ['an own template with its name, id, subject and body', {template: {key: 'custom', name: 'Gate code', id: '0123456789abcdef', subject: 'Late', body: 'Hi'}}],
   ['fields with standard and custom keys', {fields: {date: '2026-10-01', start: '09:00', end: '', station: 'DXX1', details: 'Gate 3', route_id: 'R7'}}],
   ['manual edits of the subject and body', {edits: {subject: 'Late today', body: 'Sorry, {{name}}'}}],
   ['recipients', {recipients: {support: true, jeff: false, custom: true, address: 'lead@example.com'}}],
@@ -229,6 +230,22 @@ test('a template with a damaged name is dropped with a template problem while th
   }
 });
 
+test('a template with an invalid id is dropped with a template problem while the other parts open', async () => {
+  const named = {key: 'custom', name: 'Gate code', subject: 'Late', body: 'Hi'};
+  const damaged = ['0123456789ABCDEF', '0123456789abcde', '0123456789abcdef0', '0123456789abcdeg', '', 7, null, ['0123456789abcdef']];
+  for (const id of damaged) {
+    assert.deepEqual(await decodeWith('template', {...named, id}), {state: without('template'), problems: [{part: 'template'}]}, JSON.stringify(id));
+  }
+});
+
+test('a template with an id but no name is dropped with a template problem while the other parts open', async () => {
+  const id = '0123456789abcdef';
+  const unnamed = [{key: 'custom', id, subject: 'Late', body: 'Hi'}, {key: 'late', id, builtin: '0f0c6cdd'}];
+  for (const template of unnamed) {
+    assert.deepEqual(await decodeWith('template', template), {state: without('template'), problems: [{part: 'template'}]}, JSON.stringify(template));
+  }
+});
+
 test('invalid manual edits are dropped with an edits problem while the other parts open', async () => {
   for (const edits of [null, 'Late', [], {subject: 'Late'}, {body: 'Hi'}, {subject: 1, body: 'Hi'}, {subject: 'Late', body: null}]) {
     assert.deepEqual(await decodeWith('edits', edits), {state: without('edits'), problems: [{part: 'edits'}]}, JSON.stringify(edits));
@@ -345,6 +362,11 @@ test('openTemplate opens a named template as its text under its name, for no iss
     assert.deepEqual(plain(shareLink.openTemplate({key, name: 'Gate code', subject: 'Gate {{station}}', body: 'Text'}, builtins)),
       {name: 'Gate code', template: {subject: 'Gate {{station}}', body: 'Text'}}, key);
   }
+});
+
+test('openTemplate opens a named template with an id as its name, id and text', () => {
+  assert.deepEqual(plain(shareLink.openTemplate({key: 'custom', name: 'Gate code', id: '0123456789abcdef', subject: 'Gate {{station}}', body: 'Text'}, builtins)),
+    {name: 'Gate code', id: '0123456789abcdef', template: {subject: 'Gate {{station}}', body: 'Text'}});
 });
 
 test('openTemplate reports a named template whose text fails the check as a template problem without a key', () => {

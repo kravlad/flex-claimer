@@ -15,8 +15,9 @@ station, details and sign-off), the leftover template variable tests
 (`ui-strings.test.mjs`: the texts found by parsing the page's HTML and scripts, so comments, strings and character references are handled correctly), and the share link module tests
 (`share-link.test.mjs`: fingerprints, name placeholders (whole words only),
 compressed and uncompressed encoding, versions, damaged and partially valid links
-(a name field is dropped silently), an own template's name (kept trimmed; a damaged
-name drops the template), how an opened template is applied (a named template
+(a name field is dropped silently), an own template's name and id (the name kept
+trimmed; a damaged name, or an id that is not valid or comes without a name, drops
+the template), how an opened template is applied (a named template
 opens for no issue type), the
 notice texts, and the machine view of a link: what it reads from a link and the
 templates (template choice, field defaults, missing fields, the mismatch warning and
@@ -62,10 +63,11 @@ drafts, time field layout, and the Russian mobile form. It also checks share
 links: copying the link (including the manual fallback), the draft kept in the
 address bar without new history entries and restored on reload, opening a link
 in a fresh or a saved browser without changing its storage, the sender's name in
-field values, built-in template markers, links with an own template (its name and
-text without a base, opened under its name at the end of "My templates" without
-changing storage, "Save as a separate template" prefilled with its name, damaged
-names), damaged links (an unreadable link stays in
+field values, built-in template markers, links with an own template (its name, id
+and text without a base, opened under its name at the end of "My templates" without
+changing storage, or as a page-only edit of the stored own template with that id,
+"Save as a separate template" prefilled with its name, damaged names), the hint of
+"Other issue" in both languages, damaged links (an unreadable link stays in
 the address until the first edit), links pasted into an open tab, unknown issue
 types (opened as "Other issue", which no longer opens the editor), and links without
 compression support. The machine view

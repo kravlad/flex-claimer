@@ -1,6 +1,6 @@
 ---
 label: Other issue
-hint: Open “Edit template” and enter your text. Variables in double braces will be replaced with your block details.
+hint: Describe the issue in the email before sending it.
 subject: Block review request — {{req:date}}, {{start}}
 ---
 Hello Amazon Flex Support,

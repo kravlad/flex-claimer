@@ -54,9 +54,12 @@ changed since ("Hide" dismisses it until the base changes again). "Rename" and
 deleted one keep their text and lose the link to it. When the name you save,
 create or rename an own template under belongs to another own template and you
 replace that one, the own templates made from it follow the new text. A share
-link made from an own template carries its text and name, but not its base: the
-recipient sees it under that name at the end of "My templates" for that page
+link made from an own template carries its text, name and id, but not its base:
+the recipient sees it under that name at the end of "My templates" for that page
 only, and "Save as a separate template" offers the name to keep it as their own.
+When the browser that opens the link stores the own template with that id (the
+sender's own browser, for example after a reload), that template is selected
+instead and opens with the link's text as an edit for that page only.
 "Discard
 edits" puts the editor back to the active template, which for a built-in
 template is the current repository version. Values are kept while

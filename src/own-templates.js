@@ -11,6 +11,10 @@
     return `own:${id}`;
   }
 
+  // The type menu key of a share link's own template (page-only); it never names a stored own template because
+  // parse keeps only ids of 16 lowercase hex chars (see the id check in parse).
+  const linkKey = 'own:link';
+
   // The type menu key of a stored base: the built-in key of a base on a built-in template, or the menuKey of the
   // own template a base on an own template names, so a base is found in the type menu as the template it names.
   function baseMenuKey(base) {
@@ -229,7 +233,7 @@
   }
 
   root.FlexOwnTemplates = {
-    menuKey, baseMenuKey, newId, sameName, sorted, parse, checkName, saveAs, overwrite, rename, remove, dependents,
+    menuKey, linkKey, baseMenuKey, newId, sameName, sorted, parse, checkName, saveAs, overwrite, rename, remove, dependents,
     baseSource, baseText, baseNoteShown, takeBase, hideBaseNote,
   };
 })(window);

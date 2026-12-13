@@ -54,6 +54,7 @@ test('resolve for a built-in key gives its shipped text, the built-in template, 
     template: {subject: 'Other', body: 'Something else.'},
     builtin: {label: 'Other', hint: 'Anything else', subject: 'Other', body: 'Something else.'},
     base: {key: 'other', subject: 'Other', body: 'Something else.'},
+    shared: false,
   });
   assert.equal(choice.own, undefined);
 });
@@ -70,8 +71,22 @@ test('resolve for an own template key gives its stored text, the own template, n
     template: {subject: 'Late again', body: 'Late once more.'},
     own: {id: '0123456789abcdef', name: 'Late again', subject: 'Late again', body: 'Late once more.', base: {key: 'late', subject: 'Late {{date}}', body: 'I was late.'}},
     base: {id: '0123456789abcdef', subject: 'Late again', body: 'Late once more.'},
+    name: 'Late again',
+    shared: false,
   });
   assert.equal(choice.builtin, undefined);
+});
+
+test('resolve for an own template key gives its name and is not shared', () => {
+  const choice = templateChoice.resolve('own:0123456789abcdef', {linkTemplates: {}, ownTemplates, builtins});
+  assert.equal(choice.name, 'Late again');
+  assert.equal(choice.shared, false);
+});
+
+test('resolve for a built-in key gives no name and is not shared', () => {
+  const choice = templateChoice.resolve('other', {linkTemplates: {}, ownTemplates, builtins});
+  assert.equal(choice.name, undefined);
+  assert.equal(choice.shared, false);
 });
 
 test('resolve for a built-in key bases a save on the shipped text under the key even when a share link changed it', () => {
@@ -80,9 +95,9 @@ test('resolve for a built-in key bases a save on the shipped text under the key 
   assert.deepEqual(plain(choice.base), {key: 'late', subject: 'Late {{date}}', body: 'I was late.'});
 });
 
-test('resolve for a key that only a share link template stands for gives the link text, no own or built-in template and no base', () => {
-  const linkTemplates = {'own:link': {subject: 'Gate {{station}}', body: 'Shared text.'}};
-  const choice = templateChoice.resolve('own:link', {linkTemplates, ownTemplates, builtins});
-  assert.deepEqual(plain(choice), {template: {subject: 'Gate {{station}}', body: 'Shared text.'}});
+test('resolve for the share link key gives the link own template text and name, shared, and no own, built-in or base', () => {
+  const linkOwn = {name: 'Gate problem', template: {subject: 'Gate {{station}}', body: 'Shared text.'}};
+  const choice = templateChoice.resolve('own:link', {linkTemplates: {}, linkOwn, ownTemplates, builtins});
+  assert.deepEqual(plain(choice), {template: {subject: 'Gate {{station}}', body: 'Shared text.'}, name: 'Gate problem', shared: true});
   for (const part of ['own', 'builtin', 'base']) assert.equal(choice[part], undefined, part);
 });

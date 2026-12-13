@@ -100,7 +100,7 @@
   "For a review of late marks caused by traffic congestion on the road. Enter the delay in minutes and describe the traffic conditions.": "Для пересмотра отметок при опоздании из-за пробок на дороге. Укажи задержку в минутах и опиши дорожную ситуацию.",
   "For a completed block with missing payment. Include the agreed amount in the details if needed.": "Для завершённого блока, за который не появилась оплата. При необходимости укажи согласованную сумму в уточнениях.",
   "Include your actual finish time, package count, and reasons for the delay in the details.": "Укажи фактическое время завершения, количество посылок и причины задержки в уточнениях.",
-  "Open “Edit template” and enter your text. Variables in double braces will be replaced with your block details.": "Открой «Изменить шаблон» и введи свой текст. Переменные в двойных фигурных скобках заменятся данными блока.",
+  "Describe the issue in the email before sending it.": "Опиши проблему в письме перед отправкой.",
   "Template saved in this browser.": "Шаблон сохранён в этом браузере.",
   "Template saved for this page only. Browser storage is unavailable, so it works only until the page is closed.": "Шаблон сохранён только для этой страницы. Браузер не разрешил сохранение, поэтому шаблон работает, пока страница открыта.",
   "Enter a template subject and body.": "Заполни тему и текст шаблона.",
