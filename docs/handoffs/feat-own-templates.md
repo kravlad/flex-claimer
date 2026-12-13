@@ -131,3 +131,101 @@ During the work:
 Findings fixed elsewhere, as proposed: a share link made from an own template reopens as an edit of
 "Custom template" (#22), and `setItems` keeps a selected key whose leaf is gone (#21). `idOf`, named in
 "Work" above, was removed by the fix commit.
+
+# Handoff: feat/own-templates, ticket #21
+
+- Branch: `feat/own-templates`
+- Fixed point: `2fe81d9` (docs(handoff): record own templates review)
+- Spec: #19 (GitHub issue "Own templates: named templates under "My templates"").
+- Ticket: #21 (GitHub issue "Own templates: base template, "New template…", rename and delete"). The commit
+  closes it with `Closes #21` once it reaches `main`; #19 and #22 stay open, #20 closes with its own commit.
+
+## Work
+
+- `src/own-templates.js`: `parse` keeps an empty subject or body (a blank template) and reads `base.hidden`
+  (`{subject, body}` strings; a malformed one is dropped, the base kept). New: `rename`, `remove` (templates
+  based on the removed one lose their base), `dependents` (in menu order), `baseText` (current text of a live
+  base), `baseNoteShown`, `takeBase`, `hideBaseNote`.
+- `src/type-menu.js`: action leaves `{key, label, action: true}` (role `menuitem`, translated, no selection
+  mark); activating one closes the menu and calls `onAction(key)` without changing the input. `setItems`
+  replaces only the leaves an earlier call added; the group's tree leaves stay first.
+- `src/app.js`, `src/index.html`, `src/styles.css`:
+  - "New template…" (`own:new`) is the first leaf of "My templates" and opens the `#newTemplateDialog`
+    `<dialog>` (Name, Base template, status line, Create, Cancel). Base choices: Blank, the built-in templates
+    as the menu holds them (groups as optgroups), the own templates under "My templates" (left out when there
+    are none); the current `#type` value is preselected. Create: name rules in the dialog, which stays open on
+    a problem or a declined replacement; it stores, selects, opens the editor, the email follows like an edit.
+  - Shared helpers `checkedTemplateName(input, statusId, exceptId?)` and `storeOwnTemplate(template, clash)`,
+    used by Save as and Create (Save as behaves as before).
+  - `showBase()` (called by `loadEditor`): the editor's "Made from:" line (`#baseInfo`, built-in label
+    translated, own name as typed) and "Use base template text"; the base note `#baseNotice` under the menu
+    with "Use base template text" and "Hide".
+  - "Use base template text": confirm, `takeBase`, store, reload the editor, email follows like an edit.
+    "Hide": `hideBaseNote`, store, `showBase()`, no status.
+  - "Rename" (`#renameOwnTemplate`): prompt prefilled with the name; a confirmed clash removes the other
+    template first; the editor, the working copy and the email stay as they are.
+  - "Delete template" (`#deleteOwnTemplate`): confirm naming the template and, on a new line, its dependents;
+    then remove, select the base while it exists, else the first issue type, `loadEditor` +
+    `parametersChanged`, status deleted / page-only.
+  - Save, Rename and Delete are shown only for an own template; Rename and Delete are not disabled by a failing
+    check.
+- `translations/ru.json`: the plan's texts.
+- `docs/template-fields.md`, `tests/README.md`: updated.
+
+Tests: `tests/own-templates.test.mjs` (36 tests, one rewritten for empty text), `tests/optional-fields.browser.py`
+(new tests for each acceptance criterion; `test_the_empty_my_templates_group_does_not_open` rewritten as
+`test_with_no_own_templates_my_templates_opens_with_new_template_as_its_only_item_translated`;
+`test_the_editor_has_no_apply_and_save_or_restore_default_buttons_in_either_language` lists Rename and Delete).
+
+## Problems found and decisions
+
+Approved with the plan (one question each): test seams 1 and 3; the form is a modal `<dialog>`; Blank stores an
+empty text; "Use base template text" asks and stores at once; Hide is stored as `base.hidden` (the note shows
+again when the base changes once more); the "Made from" line and button in the editor, the note under the menu;
+a rename clash, once confirmed, deletes the other template. Plan decisions: the action leaf, the base choices
+and preselection, Create's name rules, Delete's confirmation and selection, no status on Hide, share links
+unchanged (#22), and the texts in English and Russian.
+
+During the work:
+- A subject or body of only whitespace is also kept by `parse` (they are strings and pass the check); the
+  editor still refuses to save one.
+- The "My templates" optgroup is left out of the base choices when there are no own templates.
+- Base option values are menu keys, so preselection is `#type`'s value.
+- A rename shows "Template saved in this browser.", which replaces a template check error in the status while
+  the text fails the check (the save buttons stay disabled).
+- Renaming to the same name stores it again, with no special case.
+- Delete checks that the base still exists with `baseText`; after `parse` and `remove` a recorded base is
+  always live, so the first-issue-type fallback is reached through a template without a base.
+- The #20 review finding "`setItems` keeps a selected key whose leaf is gone (#21)": Delete selects the next
+  key right after `showOwnTemplates`, and a rename clash never removes the selected template, so no selected
+  key is left without a leaf.
+- `tests/__pycache__/` is bytecode written by the browser suite runner; not part of the work.
+
+## Deviations from the spec and the plan
+
+- None beyond the decisions above. The share link still carries an own template as text under `custom` (#22).
+
+## Risks for the reviewer
+
+- `showBase` must stay in step with every change of the selection or the stored list: check Save on a base,
+  Rename, Delete, Create and Use base text.
+- Rename deliberately does not call `loadEditor`; check the menu button, the base line and the note after it.
+- A blank own template builds an email with an empty subject and only the appended lines.
+- The dialog relies on `<dialog>.showModal()`; Escape closes it through the browser's cancel.
+
+## Checks
+
+- `node scripts/build.mjs` (src/, translations/): passed, no warnings, 167 translations.
+- `node --test tests/own-templates.test.mjs tests/template-choice.test.mjs` (both load the changed
+  `src/own-templates.js`): 43/43 passed.
+- `tests/optional-fields.browser.py` (built page; every test loads the changed sources): 164/164 passed. It
+  needs Python Playwright and a Chromium.
+- Not run: `optional-fields`, `template-defaults`, `template-email`, `template-start-time`,
+  `template-variables` (they read `src/templating.js` and templates, unchanged), `share-link.test.mjs` (reads
+  `src/share-link.js`, unchanged) and `ui-strings.test.mjs` (reads `scripts/ui-strings.mjs`, unchanged). The
+  changed documentation is read by no check.
+- No formatter or linter is configured in the repository.
+
+## Suggested skills
+
+`code-review`, `review-feedback`, `code-quality`, `investigation`.
