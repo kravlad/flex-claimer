@@ -229,3 +229,18 @@ During the work:
 ## Suggested skills
 
 `code-review`, `review-feedback`, `code-quality`, `investigation`.
+
+## Review
+
+- Branch: `feat/own-templates`
+- Fixed point: `2fe81d9`
+- Reviewed commit: `ac6a4eb`
+- Fix decision: Fix all confirmed findings
+- Fix commits: `f7370f3`
+
+The review read `d593f18`; as one of the fixes, that commit was split into `c03ede1` (the feature, same
+message) and `ac6a4eb` (this handoff), with the same tree, and the branch was force-pushed. Choices made
+on the way: the base note keeps only "Hide"; on a replaced name clash the templates based on the replaced
+one follow the replacement in Create, Save as and Rename, and a renamed template keeps its own base as
+`saveAs` does. The finding that "Custom template" is not yet "Other issue" stays with #22. The finding
+that the "Rename" label is scope creep was rejected: the spec asks for renaming.
