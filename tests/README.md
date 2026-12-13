@@ -22,11 +22,15 @@ the removed type note), `complete` and `problems`, and its
 JSON and text formatting), and the short link module tests (`short-link.test.mjs`:
 each shortener's request and answer with a fake `fetch` and clock (the URL encoding of the
 long link, the spoo.me expiry from the lifetime, service errors read before the HTTP status,
-HTTP errors, unreadable answers and network errors), walking the list of shorteners
+HTTP errors, unreadable answers and network errors), the result as a tagged value (`ok: true`
+with the short link, or `ok: false` with every failure), walking the list of shorteners
 (the first success wins, each failure moves on, all fail with every reason), the in-memory
 cache (a repeated or concurrent call for the same link makes one request, a failure is not
-kept), the status texts with and without translation, and the check of the `shortLinks`
-section of `config.json`), without installing npm dependencies.
+kept, a short link with a lifetime is asked for again once the lifetime has passed on a
+movable clock, a permanent one is kept), the status texts for a given copied text with
+and without translation, and the check of the `shortLinks` section of `config.json` (a
+lifetime must be a positive whole number, `null` is rejected)), without installing npm
+dependencies.
 
 Browser checks use Python 3 and Playwright. Install Playwright in a virtual
 environment (`python -m pip install playwright`) and provide Chromium: the runner
@@ -69,7 +73,14 @@ spoo.me and copies the short link it returns, with the lifetime in its status, f
 to is.gd (named in the status, with the permanent-link warning) when spoo.me fails and asks
 no other shortener, shows every reason and copies nothing when all fail, shows the waiting
 status while the request runs, makes no new request for a repeated copy of an unchanged
-draft but one after an edit, and the long link items make no outside request; the labels
+draft but one after an edit, falls back to v.gd when spoo.me and is.gd fail, leaves
+`localStorage` and `sessionStorage` unchanged, and the long link items make no outside
+request; where the browser can write a `ClipboardItem` (a fake clipboard that takes only a
+`text/plain` Blob), the write starts in the click, before the shortener answers, and is
+rejected so that nothing is copied when no short link is made, and the text is written
+afterwards when the clipboard refuses the pending write; the labels
 and statuses are checked in Russian (a language switch translates a status again) and the
-manual fallback offers the short link in the dialog. Template syntax is documented in
+manual fallback offers the short link in the dialog. The open copy menu stays inside the
+viewport at the end of the page (900 and 375px wide, 812px high) and scrolls inside itself to
+reach every item. Template syntax is documented in
 [template-fields.md](../docs/template-fields.md). It generates no email and sends nothing.

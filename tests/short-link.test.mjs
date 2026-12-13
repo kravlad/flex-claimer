@@ -60,56 +60,56 @@ test('is.gd is asked with a GET request for JSON, the long link URL-encoded', as
 test('is.gd answer with a short address gives the short link, with no lifetime', async () => {
   const fetch = fakeFetch(reply(200, {shorturl: 'https://is.gd/R709K6'}));
   const result = await shortener(fetch, [isgd])(longLink);
-  assert.deepEqual(plain(result), {shortLink: 'https://is.gd/R709K6', shortener: 'is.gd', lifetimeDays: null});
+  assert.deepEqual(plain(result), {ok: true, shortLink: 'https://is.gd/R709K6', shortener: 'is.gd', lifetimeDays: null});
 });
 
 test('is.gd error code in an answer with HTTP 200 is a service failure with its message and no status', async () => {
   const fetch = fakeFetch(reply(200, {errorcode: 1, errormessage: 'Please specify a URL to shorten.'}));
   const result = await shortener(fetch, [isgd])(longLink);
-  assert.deepEqual(plain(result), {failures: [{shortener: 'is.gd', reason: 'service', message: 'Please specify a URL to shorten.'}]});
+  assert.deepEqual(plain(result), {ok: false, failures: [{shortener: 'is.gd', reason: 'service', message: 'Please specify a URL to shorten.'}]});
 });
 
 test('is.gd error code in an answer with HTTP 400 is a service failure that also carries the status', async () => {
   const fetch = fakeFetch(reply(400, {errorcode: 3, errormessage: 'Rate limit exceeded.'}));
   const result = await shortener(fetch, [isgd])(longLink);
-  assert.deepEqual(plain(result), {failures: [{shortener: 'is.gd', reason: 'service', status: 400, message: 'Rate limit exceeded.'}]});
+  assert.deepEqual(plain(result), {ok: false, failures: [{shortener: 'is.gd', reason: 'service', status: 400, message: 'Rate limit exceeded.'}]});
 });
 
 test('is.gd error code without a message text is a service failure named by its code', async () => {
   const fetch = fakeFetch(reply(200, {errorcode: 4}));
   const result = await shortener(fetch, [isgd])(longLink);
-  assert.deepEqual(plain(result), {failures: [{shortener: 'is.gd', reason: 'service', message: 'Error code 4'}]});
+  assert.deepEqual(plain(result), {ok: false, failures: [{shortener: 'is.gd', reason: 'service', message: 'Error code 4'}]});
 });
 
 test('is.gd HTTP error without an error code is an http failure with the status', async () => {
   const fetch = fakeFetch(reply(503, {}));
   const result = await shortener(fetch, [isgd])(longLink);
-  assert.deepEqual(plain(result), {failures: [{shortener: 'is.gd', reason: 'http', status: 503}]});
+  assert.deepEqual(plain(result), {ok: false, failures: [{shortener: 'is.gd', reason: 'http', status: 503}]});
 });
 
 test('is.gd answer that is not JSON is an unreadable failure', async () => {
   const fetch = fakeFetch(unreadable(200));
   const result = await shortener(fetch, [isgd])(longLink);
-  assert.deepEqual(plain(result), {failures: [{shortener: 'is.gd', reason: 'unreadable'}]});
+  assert.deepEqual(plain(result), {ok: false, failures: [{shortener: 'is.gd', reason: 'unreadable'}]});
 });
 
 test('is.gd HTTP error whose body is not JSON is an http failure, as the status says more', async () => {
   const fetch = fakeFetch(unreadable(502));
   const result = await shortener(fetch, [isgd])(longLink);
-  assert.deepEqual(plain(result), {failures: [{shortener: 'is.gd', reason: 'http', status: 502}]});
+  assert.deepEqual(plain(result), {ok: false, failures: [{shortener: 'is.gd', reason: 'http', status: 502}]});
 });
 
 test('is.gd answer without a usable http or https short address is an unreadable failure', async () => {
   for (const body of [{}, {shorturl: 5}, {shorturl: ''}, {shorturl: 'not a URL'}, {shorturl: 'javascript:alert(1)'}, {shorturl: 'ftp://is.gd/R709K6'}]) {
     const result = await shortener(fakeFetch(reply(200, body)), [isgd])(longLink);
-    assert.deepEqual(plain(result), {failures: [{shortener: 'is.gd', reason: 'unreadable'}]}, JSON.stringify(body));
+    assert.deepEqual(plain(result), {ok: false, failures: [{shortener: 'is.gd', reason: 'unreadable'}]}, JSON.stringify(body));
   }
 });
 
 test('is.gd request that fails to reach the service is a network failure', async () => {
   const fetch = fakeFetch(new TypeError('Failed to fetch'));
   const result = await shortener(fetch, [isgd])(longLink);
-  assert.deepEqual(plain(result), {failures: [{shortener: 'is.gd', reason: 'network'}]});
+  assert.deepEqual(plain(result), {ok: false, failures: [{shortener: 'is.gd', reason: 'network'}]});
 });
 
 test('spoo.me is asked with a JSON POST request that holds the long link and an expiry 30 days ahead', async () => {
@@ -127,26 +127,19 @@ test('spoo.me is asked with a JSON POST request that holds the long link and an 
 test('spoo.me answer with a short address gives the short link with the lifetime it got', async () => {
   const fetch = fakeFetch(reply(201, {short_url: 'https://spoo.me/Ab1'}));
   const result = await shortener(fetch, [spoo])(longLink);
-  assert.deepEqual(plain(result), {shortLink: 'https://spoo.me/Ab1', shortener: 'spoo.me', lifetimeDays: 30});
-});
-
-test('spoo.me without a configured lifetime gets no expiry and the link never expires', async () => {
-  const fetch = fakeFetch(reply(201, {short_url: 'https://spoo.me/Ab1'}));
-  const result = await shortener(fetch, [spoo], null)(longLink);
-  assert.deepEqual(JSON.parse(fetch.calls[0].body), {long_url: longLink});
-  assert.deepEqual(plain(result), {shortLink: 'https://spoo.me/Ab1', shortener: 'spoo.me', lifetimeDays: null});
+  assert.deepEqual(plain(result), {ok: true, shortLink: 'https://spoo.me/Ab1', shortener: 'spoo.me', lifetimeDays: 30});
 });
 
 test('spoo.me error body is a service failure with its message and the HTTP status', async () => {
   const fetch = fakeFetch(reply(429, {error: 'Rate limit exceeded: 20 per 1 minute', code: 'rate_limited'}));
   const result = await shortener(fetch, [spoo])(longLink);
-  assert.deepEqual(plain(result), {failures: [{shortener: 'spoo.me', reason: 'service', status: 429, message: 'Rate limit exceeded: 20 per 1 minute'}]});
+  assert.deepEqual(plain(result), {ok: false, failures: [{shortener: 'spoo.me', reason: 'service', status: 429, message: 'Rate limit exceeded: 20 per 1 minute'}]});
 });
 
 test('spoo.me validation error (HTTP 422) is a service failure with the first detail message', async () => {
   const fetch = fakeFetch(reply(422, {detail: [{type: 'url_parsing', loc: ['body', 'long_url'], msg: 'Input should be a valid URL', input: 'x'}]}));
   const result = await shortener(fetch, [spoo])(longLink);
-  assert.deepEqual(plain(result), {failures: [{shortener: 'spoo.me', reason: 'service', status: 422, message: 'Input should be a valid URL'}]});
+  assert.deepEqual(plain(result), {ok: false, failures: [{shortener: 'spoo.me', reason: 'service', status: 422, message: 'Input should be a valid URL'}]});
 });
 
 test('spoo.me HTTP error without a message, an unreadable answer and a network error are each told apart', async () => {
@@ -159,14 +152,14 @@ test('spoo.me HTTP error without a message, an unreadable answer and a network e
   ];
   for (const [answer, failure] of cases) {
     const result = await shortener(fakeFetch(answer), [spoo])(longLink);
-    assert.deepEqual(plain(result), {failures: [{shortener: 'spoo.me', ...failure}]});
+    assert.deepEqual(plain(result), {ok: false, failures: [{shortener: 'spoo.me', ...failure}]});
   }
 });
 
 test('a failing shortener moves on to the next one of the list, which makes the short link', async () => {
   const fetch = fakeFetch(reply(503, {}), reply(200, {shorturl: 'https://v.gd/R709K6'}));
   const result = await shortener(fetch, [isgd, vgd])(longLink);
-  assert.deepEqual(plain(result), {shortLink: 'https://v.gd/R709K6', shortener: 'v.gd', lifetimeDays: null});
+  assert.deepEqual(plain(result), {ok: true, shortLink: 'https://v.gd/R709K6', shortener: 'v.gd', lifetimeDays: null});
   assert.deepEqual(fetch.calls.map(({url}) => url.split('?')[0]), ['https://is.gd/create.php', 'https://v.gd/create.php']);
 });
 
@@ -180,7 +173,7 @@ test('the first shortener that makes a short link wins and the later ones are no
 test('when every shortener fails, the result holds each failure in list order', async () => {
   const fetch = fakeFetch(new TypeError('Failed to fetch'), reply(400, {error: 'Invalid URL', code: 'invalid_url'}), reply(200, {errorcode: 3, errormessage: 'Rate limit exceeded.'}), unreadable(200));
   const result = await shortener(fetch, [spoo, spoo, isgd, vgd])(longLink);
-  assert.deepEqual(plain(result), {failures: [
+  assert.deepEqual(plain(result), {ok: false, failures: [
     {shortener: 'spoo.me', reason: 'network'},
     {shortener: 'spoo.me', reason: 'service', status: 400, message: 'Invalid URL'},
     {shortener: 'is.gd', reason: 'service', message: 'Rate limit exceeded.'},
@@ -208,6 +201,37 @@ test('a changed long link makes a new request and a new short link', async () =>
   assert.deepEqual([first.shortLink, second.shortLink], ['https://is.gd/R709K6', 'https://is.gd/OTHER1']);
 });
 
+// A module whose clock the test moves: setNow(ms) sets the time the module reads.
+function movableClock() {
+  let now = NOW_MS;
+  return {date: {now: () => now}, setNow: ms => { now = ms; }};
+}
+const DAY_MS = 86400000;
+
+test('a short link with a lifetime is asked for again once its lifetime has passed, and not before', async () => {
+  const fetch = fakeFetch(reply(201, {short_url: 'https://spoo.me/first'}), reply(201, {short_url: 'https://spoo.me/second'}));
+  const {date, setNow} = movableClock();
+  const {shorten} = load({fetch, Date: date, URL}).create({lifetimeDays: 30, shorteners: [spoo]});
+  assert.equal((await shorten(longLink)).shortLink, 'https://spoo.me/first');
+  setNow(NOW_MS + 30 * DAY_MS - 1000);
+  assert.equal((await shorten(longLink)).shortLink, 'https://spoo.me/first');
+  assert.equal(fetch.calls.length, 1);
+  setNow(NOW_MS + 30 * DAY_MS);
+  assert.equal((await shorten(longLink)).shortLink, 'https://spoo.me/second');
+  assert.equal(fetch.calls.length, 2);
+  assert.equal(JSON.parse(fetch.calls[1].body).expire_after, (NOW_MS + 60 * DAY_MS) / 1000);
+});
+
+test('a short link without a lifetime stays kept however much time passes', async () => {
+  const fetch = fakeFetch(reply(200, {shorturl: 'https://is.gd/R709K6'}), reply(200, {shorturl: 'https://is.gd/OTHER1'}));
+  const {date, setNow} = movableClock();
+  const {shorten} = load({fetch, Date: date, URL}).create({lifetimeDays: 30, shorteners: [isgd]});
+  await shorten(longLink);
+  setNow(NOW_MS + 3650 * DAY_MS);
+  assert.equal((await shorten(longLink)).shortLink, 'https://is.gd/R709K6');
+  assert.equal(fetch.calls.length, 1);
+});
+
 test('two concurrent calls for the same long link make one request', async () => {
   const fetch = fakeFetch(reply(200, {shorturl: 'https://is.gd/R709K6'}), reply(200, {shorturl: 'https://is.gd/OTHER1'}));
   const {shorten} = shortLinkWith(fetch).create({lifetimeDays: 30, shorteners: [isgd]});
@@ -219,55 +243,57 @@ test('two concurrent calls for the same long link make one request', async () =>
 test('a failure is not kept, so a later call for the same long link tries again', async () => {
   const fetch = fakeFetch(reply(503, {}), reply(200, {shorturl: 'https://is.gd/R709K6'}));
   const {shorten} = shortLinkWith(fetch).create({lifetimeDays: 30, shorteners: [isgd]});
-  assert.deepEqual(plain(await shorten(longLink)), {failures: [{shortener: 'is.gd', reason: 'http', status: 503}]});
+  assert.deepEqual(plain(await shorten(longLink)), {ok: false, failures: [{shortener: 'is.gd', reason: 'http', status: 503}]});
   assert.equal((await shorten(longLink)).shortLink, 'https://is.gd/R709K6');
   assert.equal(fetch.calls.length, 2);
 });
 
 const shortLink = shortLinkWith(fakeFetch());
+// English as it is: the page's translate function when the page is in English.
+const english = text => text;
 
 test('describe tells that a short share link with a lifetime was copied, who got the data and when it expires', () => {
   assert.equal(
-    shortLink.describe({shortLink: 'https://spoo.me/Ab1', shortener: 'spoo.me', lifetimeDays: 30}, 'share'),
+    shortLink.describe({ok: true, shortLink: 'https://spoo.me/Ab1', shortener: 'spoo.me', lifetimeDays: 30}, shortLink.texts.copied.share, english),
     'Short share link copied. The data you entered was sent to the link shortener spoo.me. The link expires in 30 days.',
   );
 });
 
-test('describe tells that a short link without a lifetime never expires and cannot be deleted, for each kind of link', () => {
-  const result = {shortLink: 'https://is.gd/R709K6', shortener: 'is.gd', lifetimeDays: null};
+test('describe tells that a short link without a lifetime never expires and cannot be deleted, after any copied text it is given', () => {
+  const result = {ok: true, shortLink: 'https://is.gd/R709K6', shortener: 'is.gd', lifetimeDays: null};
   assert.equal(
-    shortLink.describe(result, 'share'),
+    shortLink.describe(result, shortLink.texts.copied.share, english),
     'Short share link copied. The data you entered was sent to the link shortener is.gd. The link never expires and cannot be deleted.',
   );
   assert.equal(
-    shortLink.describe(result, 'agent'),
+    shortLink.describe(result, shortLink.texts.copied.agent, english),
     'Short JSON link copied. The data you entered was sent to the link shortener is.gd. The link never expires and cannot be deleted.',
   );
   assert.equal(
-    shortLink.describe(result, 'text'),
+    shortLink.describe(result, shortLink.texts.copied.text, english),
     'Short text link copied. The data you entered was sent to the link shortener is.gd. The link never expires and cannot be deleted.',
   );
 });
 
-test('describe names the kind of link also when the link has a lifetime', () => {
-  const result = {shortLink: 'https://spoo.me/Ab1', shortener: 'spoo.me', lifetimeDays: 7};
+test('describe starts with the copied text it is given also when the link has a lifetime', () => {
+  const result = {ok: true, shortLink: 'https://spoo.me/Ab1', shortener: 'spoo.me', lifetimeDays: 7};
   assert.equal(
-    shortLink.describe(result, 'agent'),
+    shortLink.describe(result, shortLink.texts.copied.agent, english),
     'Short JSON link copied. The data you entered was sent to the link shortener spoo.me. The link expires in 7 days.',
   );
   assert.equal(
-    shortLink.describe(result, 'text'),
+    shortLink.describe(result, shortLink.texts.copied.text, english),
     'Short text link copied. The data you entered was sent to the link shortener spoo.me. The link expires in 7 days.',
   );
 });
 
 test('details tells who got the data and how long the link lives, without saying that the link was copied', () => {
   assert.equal(
-    shortLink.details({shortLink: 'https://spoo.me/Ab1', shortener: 'spoo.me', lifetimeDays: 30}),
+    shortLink.details({ok: true, shortLink: 'https://spoo.me/Ab1', shortener: 'spoo.me', lifetimeDays: 30}, english),
     'The data you entered was sent to the link shortener spoo.me. The link expires in 30 days.',
   );
   assert.equal(
-    shortLink.details({shortLink: 'https://is.gd/R709K6', shortener: 'is.gd', lifetimeDays: null}),
+    shortLink.details({ok: true, shortLink: 'https://is.gd/R709K6', shortener: 'is.gd', lifetimeDays: null}, english),
     'The data you entered was sent to the link shortener is.gd. The link never expires and cannot be deleted.',
   );
 });
@@ -280,7 +306,7 @@ test('describe lists the reason of each shortener when no short link was made', 
     {shortener: 'other.example', reason: 'service', status: 400, message: 'Invalid URL'},
   ];
   assert.equal(
-    shortLink.describe({failures}, 'share'),
+    shortLink.describe({ok: false, failures}, shortLink.texts.copied.share, english),
     'No short link was made, so nothing was copied: spoo.me: the service could not be reached; is.gd: the service answered with HTTP error 503; v.gd: the answer could not be read; other.example: the service refused the link: Invalid URL',
   );
 });
@@ -301,11 +327,11 @@ const russian = translateWith({
 
 test('describe translates each text before it fills in the shortener and the days', () => {
   assert.equal(
-    shortLink.describe({shortLink: 'https://spoo.me/Ab1', shortener: 'spoo.me', lifetimeDays: 30}, 'text', russian),
+    shortLink.describe({ok: true, shortLink: 'https://spoo.me/Ab1', shortener: 'spoo.me', lifetimeDays: 30}, shortLink.texts.copied.text, russian),
     'Короткая текстовая ссылка скопирована. Введённые данные отправлены сервису сокращения ссылок spoo.me. Ссылка действует 30 дн.',
   );
   assert.equal(
-    shortLink.describe({shortLink: 'https://is.gd/R709K6', shortener: 'is.gd', lifetimeDays: null}, 'text', russian),
+    shortLink.describe({ok: true, shortLink: 'https://is.gd/R709K6', shortener: 'is.gd', lifetimeDays: null}, shortLink.texts.copied.text, russian),
     'Короткая текстовая ссылка скопирована. Введённые данные отправлены сервису сокращения ссылок is.gd. Ссылка бессрочная, удалить её нельзя.',
   );
 });
@@ -316,16 +342,19 @@ test('describe translates the reasons of a failure and leaves the service messag
     {shortener: 'spoo.me', reason: 'service', status: 400, message: 'Bad {shortener} $& link'},
   ];
   assert.equal(
-    shortLink.describe({failures}, 'text', russian),
+    shortLink.describe({ok: false, failures}, shortLink.texts.copied.text, russian),
     'Короткая ссылка не создана, ничего не скопировано: is.gd: сервис ответил ошибкой HTTP 503; spoo.me: сервис отклонил ссылку: Bad {shortener} $& link',
   );
 });
 
 const validConfig = {lifetimeDays: 30, shorteners: [spoo, isgd, vgd]};
 
-test('checkConfig finds no error in a valid section, with or without a lifetime', () => {
+test('checkConfig finds no error in a valid section', () => {
   assert.deepEqual(plain(shortLink.checkConfig(validConfig)), []);
-  assert.deepEqual(plain(shortLink.checkConfig({...validConfig, lifetimeDays: null})), []);
+});
+
+test('checkConfig rejects a lifetime of null, as the link of a shortener with a lifetime always gets an expiry', () => {
+  assert.deepEqual(plain(shortLink.checkConfig({...validConfig, lifetimeDays: null})), ['config.json: shortLinks.lifetimeDays must be a positive whole number']);
 });
 
 test('checkConfig reports a missing or empty list of shorteners', () => {
@@ -335,8 +364,8 @@ test('checkConfig reports a missing or empty list of shorteners', () => {
   assert.deepEqual(plain(shortLink.checkConfig({lifetimeDays: 30, shorteners: 'spoo.me'})), [message]);
 });
 
-test('checkConfig reports a lifetime that is neither a positive whole number nor null', () => {
-  const message = 'config.json: shortLinks.lifetimeDays must be a positive whole number or null';
+test('checkConfig reports a lifetime that is not a positive whole number', () => {
+  const message = 'config.json: shortLinks.lifetimeDays must be a positive whole number';
   for (const lifetimeDays of [0, -1, 1.5, '30', undefined, NaN]) {
     assert.deepEqual(plain(shortLink.checkConfig({...validConfig, lifetimeDays})), [message], String(lifetimeDays));
   }
@@ -345,7 +374,7 @@ test('checkConfig reports a lifetime that is neither a positive whole number nor
 test('checkConfig reports a missing section like an empty one', () => {
   assert.deepEqual(plain(shortLink.checkConfig(undefined)), [
     'config.json: shortLinks.shorteners must be a non-empty array',
-    'config.json: shortLinks.lifetimeDays must be a positive whole number or null',
+    'config.json: shortLinks.lifetimeDays must be a positive whole number',
   ]);
 });
 

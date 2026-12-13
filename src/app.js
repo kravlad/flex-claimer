@@ -306,7 +306,17 @@
   const copyMore=$('copyMore'),copyMoreItems=$('copyMoreItems');
   function setCopyMore(expanded){copyMore.setAttribute('aria-expanded',String(expanded));copyMoreItems.hidden=!expanded;}
   copyMore.addEventListener('click',()=>setCopyMore(copyMoreItems.hidden));
-  copyMenu.addEventListener('toggle',()=>setCopyMore(false));
+  copyMenu.addEventListener('toggle',()=>{setCopyMore(false);fitCopyOptions();});
+  // The menu opens upward from the Copy button, and CSS cannot measure the room above the button (it depends on the scroll
+  // position and on the form's height), so while the menu is open this bounds its height to that room, less the 8px gap and
+  // an 8px margin, and never below the 12rem CSS floor. Closing removes the inline value; the CSS bound is the fallback.
+  const copyOptions=copyMenu.querySelector('.copy-options');
+  function fitCopyOptions(){
+    if(!copyMenu.open){copyOptions.style.maxHeight='';return;}
+    const floor=12*parseFloat(getComputedStyle(document.documentElement).fontSize);
+    copyOptions.style.maxHeight=Math.max(floor,copyToggle.getBoundingClientRect().top-16)+'px';
+  }
+  window.addEventListener('resize',fitCopyOptions);window.addEventListener('scroll',fitCopyOptions,{passive:true});
   document.addEventListener('keydown',event=>{
     if(event.key==='Escape'&&copyMenu.open){event.preventDefault();copyMenu.open=false;copyToggle.focus();}
   });
@@ -383,12 +393,13 @@
   $('share').addEventListener('click',shareEmailBody);
   // The links the copy menu puts on the clipboard, by kind: the ids of the menu items that copy it (the long link and
   // the short link made from it), the view the link opens (none: the form; json, text: the machine view of an agent
-  // link as JSON or plain text) and the status the page then shows for the long link (texts in share-link.js, checked
-  // for translations). The status of a short link comes from FlexShortLink.describe.
+  // link as JSON or plain text), the status the page then shows for the long link (texts in share-link.js, checked
+  // for translations) and the start of the status for the short link (texts in short-link.js, given to
+  // FlexShortLink.describe, which builds the rest).
   const copiedLinks={
-    share:{button:'copyShareLink',shortButton:'copyShortShareLink',status:linkTexts.copied.share},
-    agent:{button:'copyAgentLink',shortButton:'copyShortAgentLink',view:'json',status:linkTexts.copied.agent},
-    text:{button:'copyTextLink',shortButton:'copyShortTextLink',view:'text',status:linkTexts.copied.text},
+    share:{button:'copyShareLink',shortButton:'copyShortShareLink',status:linkTexts.copied.share,shortStatus:FlexShortLink.texts.copied.share},
+    agent:{button:'copyAgentLink',shortButton:'copyShortAgentLink',view:'json',status:linkTexts.copied.agent,shortStatus:FlexShortLink.texts.copied.agent},
+    text:{button:'copyTextLink',shortButton:'copyShortTextLink',view:'text',status:linkTexts.copied.text,shortStatus:FlexShortLink.texts.copied.text},
   };
   // The link of the given kind of copiedLinks with the current draft: the page address with the draft in its fragment.
   // The draft is written to the address first, once the opened link is processed. The page's own query (another view,
@@ -415,16 +426,31 @@
   // shorteners and copies the short link they return. The status tells that the data was sent to the shortener and for
   // how long the link lives; when no shortener made a link it tells why, and nothing is copied. When the short link
   // cannot be copied automatically it is offered in a dialog, and the status still tells where the data went.
+  // Firefox and Safari write to the clipboard only during the user's click, which is over before a shortener answers.
+  // So where the browser can write a ClipboardItem, the write starts in the click with a promise of the short link
+  // as its content, and rejects, copying nothing, when no short link is made. When that write fails although a short
+  // link was made, or the browser cannot write items, the link is written afterwards by writeClipboard.
   async function copyShortLink(kind){
     copyMenu.open=false;copyToggle.focus();
     setUiText('actionStatus',FlexShortLink.texts.making);
-    const result=await shortLinks.shorten(await draftLink(kind));
-    if(!result.failures&&!await writeClipboard(result.shortLink)){
+    const shortening=draftLink(kind).then(link=>shortLinks.shorten(link));
+    let written=false;
+    if(navigator.clipboard?.write&&window.ClipboardItem){
+      // A Blob, as Chrome 98 to 132 takes no string here. The rejection reaches the clipboard write, which reports it.
+      const blob=shortening.then(result=>{
+        if(!result.ok)throw new Error('No short link was made');
+        return new Blob([result.shortLink],{type:'text/plain'});
+      });
+      blob.catch(()=>{});
+      try{await navigator.clipboard.write([new ClipboardItem({'text/plain':blob})]);written=true;}catch{}
+    }
+    const result=await shortening;
+    if(result.ok&&!written&&!await writeClipboard(result.shortLink)){
       window.prompt(t('Copy this link using Ctrl/Cmd+C:'),result.shortLink);
       setUiTextBy('actionStatus',()=>`${t('Automatic copying is unavailable. Copy the link from the dialog.')} ${FlexShortLink.details(result,t)}`);
       return;
     }
-    setUiTextBy('actionStatus',()=>FlexShortLink.describe(result,kind,t));
+    setUiTextBy('actionStatus',()=>FlexShortLink.describe(result,copiedLinks[kind].shortStatus,t));
   }
   for(const [kind,{shortButton}] of Object.entries(copiedLinks))$(shortButton).addEventListener('click',()=>copyShortLink(kind));
   $('blockForm').addEventListener('submit',event=>{event.preventDefault();$('createEmail').click();});

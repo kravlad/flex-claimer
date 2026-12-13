@@ -1095,6 +1095,55 @@ class OptionalFieldsTests(unittest.TestCase):
                     self.assertLessEqual(box['x'] + box['width'], width)
                 self.assertTrue(self.page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
 
+    def test_the_open_copy_menu_fits_the_viewport_and_scrolls_inside_itself_to_reach_every_item(self):
+        items = ['copy', 'copyShareLink', 'copyShortShareLink', 'copyMore', 'copyOneLine', 'copyJson',
+                 'copyAgentLink', 'copyShortAgentLink', 'copyTextLink', 'copyShortTextLink']
+        for width in [900, 375]:
+            with self.subTest(width=width):
+                # The page as a visitor first sees it, scrolled to its end: the Copy button is as high in the viewport as it
+                # gets, with only the content below it left. (A custom template's taller form moves it still higher.)
+                self.page.set_viewport_size({'width': width, 'height': 812})
+                self.page.goto(URL)
+                self.page.evaluate('window.scrollTo(0, document.documentElement.scrollHeight)')
+                self.page.locator('#copyMenu > summary').click()
+                self.page.locator('#copyMore').click()
+                menu = self.page.locator('.copy-options')
+                box = menu.bounding_box()
+                self.assertGreaterEqual(box['y'], 0)
+                self.assertLessEqual(box['y'] + box['height'], self.page.locator('#copyMenu > summary').bounding_box()['y'])
+                self.assertEqual(menu.evaluate('el => getComputedStyle(el).overflowY'), 'auto')
+                for item in items:
+                    with self.subTest(item=item):
+                        self.page.locator(f'#{item}').evaluate('el => el.scrollIntoView({block: "nearest"})')
+                        box, item_box = menu.bounding_box(), self.page.locator(f'#{item}').bounding_box()
+                        self.assertGreaterEqual(box['y'], 0)
+                        self.assertGreaterEqual(item_box['y'], box['y'])
+                        self.assertLessEqual(item_box['y'] + item_box['height'], box['y'] + box['height'])
+
+    def test_the_open_copy_menu_of_the_custom_template_stays_inside_the_viewport_and_scrolls_to_every_item(self):
+        items = ['copy', 'copyShareLink', 'copyShortShareLink', 'copyMore', 'copyOneLine', 'copyJson',
+                 'copyAgentLink', 'copyShortAgentLink', 'copyTextLink', 'copyShortTextLink']
+        for width in [900, 1200]:
+            with self.subTest(width=width):
+                # The custom template's taller form leaves the least room above the Copy button, which only a script can measure.
+                self.page.set_viewport_size({'width': width, 'height': 812})
+                self.page.goto(URL)
+                self.choose('custom')
+                self.page.evaluate('window.scrollTo(0, document.documentElement.scrollHeight)')
+                self.page.locator('#copyMenu > summary').click()
+                self.page.locator('#copyMore').click()
+                menu = self.page.locator('.copy-options')
+                box = menu.bounding_box()
+                self.assertGreaterEqual(box['y'], 0)
+                self.assertLessEqual(box['y'] + box['height'], self.page.locator('#copyMenu > summary').bounding_box()['y'])
+                for item in items:
+                    with self.subTest(item=item):
+                        self.page.locator(f'#{item}').evaluate('el => el.scrollIntoView({block: "nearest"})')
+                        box, item_box = menu.bounding_box(), self.page.locator(f'#{item}').bounding_box()
+                        self.assertGreaterEqual(box['y'], 0)
+                        self.assertGreaterEqual(item_box['y'], box['y'])
+                        self.assertLessEqual(item_box['y'] + item_box['height'], box['y'] + box['height'])
+
     def test_copy_menu_supports_keyboard_and_dismissal(self):
         toggle = self.page.locator('#copyMenu > summary')
         self.assertEqual(toggle.count(), 1)
@@ -1613,6 +1662,28 @@ class OptionalFieldsTests(unittest.TestCase):
           configurable: true, value: {writeText: async text => {window.testCopied = text;}}
         });''')
 
+    def stub_clipboard_items(self, refuses_write=False, page=None):
+        """Replaces the clipboard and ClipboardItem of the page (both exist only on secure pages) with ones that behave as
+        the browser's do for text/plain: write() takes ClipboardItems whose value may be a promise, waits for it, accepts
+        only a Blob of type text/plain, rejects when the promise rejects (or at once when refuses_write is set, as a browser
+        that wants a user gesture does) and otherwise keeps the text in window.testCopied. window.testClipboardCalls
+        records each call as {method, active}: active is whether the click's user activation was still on."""
+        (page or self.page).evaluate("""refusesWrite => {
+          window.testClipboardCalls = [];
+          const record = method => window.testClipboardCalls.push({method, active: navigator.userActivation.isActive});
+          window.ClipboardItem = class { constructor(items) { this.items = items; } };
+          Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {
+            writeText: async text => { record('writeText'); window.testCopied = text; },
+            write: async items => {
+              record('write');
+              if (refusesWrite) throw new DOMException('Denied', 'NotAllowedError');
+              const blob = await items[0].items['text/plain'];
+              if (!(blob instanceof Blob) || blob.type !== 'text/plain') throw new TypeError('Not a text/plain Blob');
+              window.testCopied = await blob.text();
+            },
+          }});
+        }""", refuses_write)
+
     def copied_by(self, action):
         """Selects a copy menu item that copies a link and returns the text it put on the clipboard."""
         self.page.evaluate('window.testCopied = undefined')
@@ -1669,6 +1740,19 @@ class OptionalFieldsTests(unittest.TestCase):
                                  f'{copied} The data you entered was sent to the link shortener is.gd. '
                                  'The link never expires and cannot be deleted.')
 
+    def test_a_short_copy_falls_back_to_v_gd_when_spoo_and_is_gd_fail_and_tells_that_the_link_never_expires(self):
+        self.stub_clipboard()
+        self.page.locator('#body').fill('Manual draft')
+        fake = FakeShorteners(self.page, {
+            'spoo.me': (429, {'error': 'Rate limit exceeded', 'code': 'RATE_LIMIT'}),
+            'is.gd': (400, {'errorcode': 3, 'errormessage': 'Please try again later'}),
+            'v.gd': (200, {'shorturl': 'https://v.gd/Ab1'})})
+        self.assertEqual(self.copied_by('copyShortShareLink'), 'https://v.gd/Ab1')
+        self.assertEqual([request['host'] for request in fake.requests], ['spoo.me', 'is.gd', 'v.gd'])
+        self.assertEqual(self.page.locator('#actionStatus').inner_text(),
+                         'Short share link copied. The data you entered was sent to the link shortener v.gd. '
+                         'The link never expires and cannot be deleted.')
+
     def test_a_short_copy_names_every_reason_and_copies_nothing_when_all_shorteners_fail(self):
         self.stub_clipboard()
         self.page.locator('#body').fill('Manual draft')
@@ -1691,6 +1775,46 @@ class OptionalFieldsTests(unittest.TestCase):
                 self.assertEqual(self.page.locator('#error').inner_text(), '')
                 # The long link of the same kind can still be copied.
                 self.assertEqual(self.copied_by(long_action), URL + self.QUERIES[kind] + self.page.evaluate('location.hash'))
+
+    def test_a_short_copy_starts_writing_the_clipboard_in_the_click_before_the_shortener_answers(self):
+        self.stub_clipboard_items()
+        fake = FakeShorteners(self.page, {'spoo.me': (200, {'short_url': 'https://spoo.me/Ab1'})}, hold=['spoo.me'])
+        self.page.evaluate('window.testCopied = undefined')
+        self.copy_action('copyShortShareLink')
+        fake.wait_until_held()
+        self.assertEqual(self.page.evaluate('window.testClipboardCalls'), [{'method': 'write', 'active': True}])
+        self.assertIsNone(self.page.evaluate('window.testCopied'))
+        fake.release()
+        self.page.wait_for_function('window.testCopied !== undefined')
+        self.assertEqual(self.page.evaluate('window.testCopied'), 'https://spoo.me/Ab1')
+        self.assertEqual([call['method'] for call in self.page.evaluate('window.testClipboardCalls')], ['write'])
+        expect(self.page.locator('#actionStatus')).to_have_text(
+            'Short share link copied. The data you entered was sent to the link shortener spoo.me. The link expires in 30 days.')
+
+    def test_a_short_copy_that_made_no_short_link_leaves_the_pending_clipboard_write_rejected_and_copies_nothing(self):
+        self.stub_clipboard_items()
+        dialogs = []
+        self.page.on('dialog', lambda dialog: dialogs.append(dialog.message))
+        FakeShorteners(self.page, {'spoo.me': (503, {}), 'is.gd': (503, {}), 'v.gd': (503, {})})
+        self.page.evaluate('window.testCopied = undefined')
+        self.copy_action('copyShortShareLink')
+        expect(self.page.locator('#actionStatus')).to_have_text(
+            'No short link was made, so nothing was copied: spoo.me: the service answered with HTTP error 503; '
+            'is.gd: the service answered with HTTP error 503; v.gd: the service answered with HTTP error 503')
+        self.assertEqual([call['method'] for call in self.page.evaluate('window.testClipboardCalls')], ['write'])
+        self.assertIsNone(self.page.evaluate('window.testCopied'))
+        self.assertEqual(dialogs, [])
+
+    def test_a_short_copy_writes_the_text_when_the_clipboard_refuses_the_pending_write_but_a_short_link_was_made(self):
+        self.stub_clipboard_items(refuses_write=True)
+        FakeShorteners(self.page, {'spoo.me': (200, {'short_url': 'https://spoo.me/Ab1'})})
+        self.page.evaluate('window.testCopied = undefined')
+        self.copy_action('copyShortShareLink')
+        self.page.wait_for_function('window.testCopied !== undefined')
+        self.assertEqual(self.page.evaluate('window.testCopied'), 'https://spoo.me/Ab1')
+        self.assertEqual([call['method'] for call in self.page.evaluate('window.testClipboardCalls')], ['write', 'writeText'])
+        expect(self.page.locator('#actionStatus')).to_have_text(
+            'Short share link copied. The data you entered was sent to the link shortener spoo.me. The link expires in 30 days.')
 
     def test_a_short_copy_shows_that_it_is_waiting_until_a_shortener_answers(self):
         self.stub_clipboard()
@@ -1721,6 +1845,19 @@ class OptionalFieldsTests(unittest.TestCase):
         self.assertEqual(len(fake.requests), 1)
         self.assertEqual(self.copied_by('copyShortShareLink'), 'https://spoo.me/second')
         self.assertEqual(len(fake.requests), 1)
+
+    def test_a_short_copy_changes_neither_local_nor_session_storage(self):
+        self.stub_clipboard()
+        self.page.locator('#body').fill('Manual draft')
+        self.page.locator('#language').select_option('en')
+        FakeShorteners(self.page, {'spoo.me': (200, {'short_url': 'https://spoo.me/Ab1'})})
+        snapshot = lambda: self.page.evaluate('({local: {...localStorage}, session: {...sessionStorage}})')
+        before = snapshot()
+        self.assertIn(STORAGE_KEY, before['local'])
+        for _, _, short_action, _, _ in self.SHORT_LINKS:
+            with self.subTest(action=short_action):
+                self.assertEqual(self.copied_by(short_action), 'https://spoo.me/Ab1')
+                self.assertEqual(snapshot(), before)
 
     def test_the_long_link_items_make_no_outside_request(self):
         self.stub_clipboard()

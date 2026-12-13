@@ -13,7 +13,7 @@
 //     detailsLabel      appended above the details when the template has no {{details}}
 //     signoff           appended (followed by the name) when the template has no {{name}}
 //   shortLinks — short links made by outside link shorteners (see src/short-link.js):
-//     lifetimeDays      days a short link lives where the shortener supports a lifetime, or null for none
+//     lifetimeDays      days a short link lives where the shortener supports a lifetime (a positive whole number)
 //     shorteners        the shorteners in the order they are asked, each with `name` (shown to the driver),
 //                       `api` ("spoo" or "isgd") and `url` (the address of its API)
 //
