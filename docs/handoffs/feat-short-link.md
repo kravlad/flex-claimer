@@ -88,3 +88,11 @@
 ## Suggested skills
 
 `code-review`, `review-feedback`, `code-quality`, `investigation`.
+
+## Review
+- Branch: `feat/short-link`
+- Fixed point: `f95e06b`
+- Reviewed commit: `7f3e6fb`
+- Fix decision: fix all confirmed findings (Standards S1–S5, Spec P1–P9); the rest of P9 (a custom template's
+  taller form) fixed by a script-set menu height, by the user's decision
+- Fix commits: `b89ed76`
