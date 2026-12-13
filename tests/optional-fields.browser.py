@@ -351,6 +351,18 @@ class OptionalFieldsTests(unittest.TestCase):
         self.choose(f'own:{made["id"]}')
         self.assertEqual(self.editor_text(), ('', ''))
 
+    def test_an_own_template_made_from_blank_opens_with_both_save_buttons_disabled_and_the_empty_text_error_when_selected(self):
+        self.create_template('From scratch', '')
+        made = self.assert_created('From scratch', '', '')
+        self.assertTrue(self.page.locator('#saveOwnTemplate').is_disabled())
+        self.assertTrue(self.page.locator('#saveAsTemplate').is_disabled())
+        self.open_link(self.page, URL)
+        self.open_editor()
+        self.choose(f'own:{made["id"]}')
+        self.assertEqual(self.page.locator('#templateStatus').inner_text(), 'Enter a template subject and body.')
+        self.assertTrue(self.page.locator('#saveOwnTemplate').is_disabled())
+        self.assertTrue(self.page.locator('#saveAsTemplate').is_disabled())
+
     def test_create_keeps_manual_email_edits_with_the_update_from_template_notice(self):
         self.page.locator('#body').fill('My manual draft')
         self.create_template('Paused account', 'accountPause')
@@ -1436,6 +1448,31 @@ class OptionalFieldsTests(unittest.TestCase):
         own_group = page.locator('#typeMenuList > li > .menu-group').last.locator('xpath=following-sibling::ul')
         self.assertEqual([label.strip() for label in own_group.locator('.menu-item').all_text_contents()], ['Late arrival', 'Zulu'])
         self.assertEqual(self.storage(page), before)
+
+    def test_save_on_a_link_opened_stored_own_template_stores_the_edit_and_the_editor_and_the_email_show_the_stored_text(self):
+        stored = self.own_template(1, 'Late arrival', 'Stored subject', 'Stored body')
+        page = self.new_page({'ownTemplates': [stored]})
+        self.open_link(page, self.named_link('Renamed on sender', 'Gate {{station}}', 'Shared body {{date}}', id=stored['id']))
+        expect(page.locator('#typeButtonText')).to_have_text('Late arrival')
+        self.open_editor(page)
+        page.locator('#templateBody').fill('Edited body')
+        page.locator('#saveOwnTemplate').click()
+        self.assertEqual(self.stored_own_templates(page), [{**stored, 'subject': 'Gate {{station}}', 'body': 'Edited body'}])
+        self.assertEqual((page.locator('#templateSubject').input_value(), page.locator('#templateBody').input_value()),
+                         ('Gate {{station}}', 'Edited body'))
+        self.assertTrue(page.locator('#body').input_value().startswith('Edited body'))
+
+    def test_use_base_template_text_on_a_link_opened_stored_own_template_puts_the_base_text_in_the_editor_and_the_email(self):
+        builtin = self.page.evaluate('FLEX_CLAIMER_DATA.templates.accountPause')
+        stored = self.based_on_builtin(1, 'Paused', 'accountPause', 'Old subject', 'Old body')
+        page = self.new_page({'ownTemplates': [stored]})
+        self.open_link(page, self.named_link('Renamed on sender', 'Gate {{station}}', 'Shared body {{date}}', id=stored['id']))
+        expect(page.locator('#typeButtonText')).to_have_text('Paused')
+        self.open_editor(page)
+        page.locator('#useBaseText').click()
+        self.assertEqual((page.locator('#templateSubject').input_value(), page.locator('#templateBody').input_value()),
+                         (builtin['subject'], builtin['body']))
+        self.assertTrue(page.locator('#body').input_value().startswith('Hello Amazon Flex Support,'))
 
     def test_a_link_whose_id_no_stored_own_template_has_opens_under_its_name_and_the_link_the_page_writes_keeps_the_id(self):
         page = self.new_page({'ownTemplates': [self.own_template(1, 'Zulu')]})

@@ -12,8 +12,9 @@
 //     stationLabel      appended as "<stationLabel> <station>" when the template has no {{station}}
 //     detailsLabel      appended above the details when the template has no {{details}}
 //     signoff           appended (followed by the name) when the template has no {{name}}
-//   ownTemplates.nameMaxLength — the longest own template name (a positive integer, in UTF-16 code units, as
-//     String.length counts them, after trimming); a longer name is not saved.
+//   ownTemplates.nameMaxLength — the longest own template name (a positive integer, in characters as the user
+//     sees them, i.e. grapheme clusters as characterCount in src/own-templates.js counts them, after trimming); a
+//     longer name is not saved.
 //
 // translations/ru.json — Russian UI translations. English is the default language; keys are the English UI strings.
 //   The build warns about each UI text of the page that has no translation (see scripts/ui-strings.mjs).
@@ -49,7 +50,7 @@ const emailTextKeys = ['overnight', 'endingAt', 'stationLabel', 'detailsLabel', 
 // texts can be checked for translations.
 const context = vm.createContext({});
 context.window = context;
-for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/share-link.js']) {
+for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/own-templates.js', 'src/share-link.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, {filename: file});
 }
 const {check} = context.FlexTemplating;

@@ -1,7 +1,8 @@
 // Share link encoding: the page's draft travels in the URL fragment as compressed JSON. The module also
 // builds and formats the machine view of an agent link from the email a link carries.
 // Pure data in and out; every web API is read from root at call time so tests can withhold it.
-// Field formats come from root.FlexTemplating, so templating.js loads first.
+// Field formats come from root.FlexTemplating and own template ids are checked by root.FlexOwnTemplates.isId, both
+// read at call time, so templating.js and own-templates.js load first.
 (root => {
   'use strict';
 
@@ -110,7 +111,7 @@
         if (!isObject(value) || !isString(value.key) || !value.key) return undefined;
         const named = Object.hasOwn(value, 'name');
         if (named && !(isString(value.name) && value.name.trim())) return undefined;
-        if (Object.hasOwn(value, 'id') && !(named && isString(value.id) && /^[0-9a-f]{16}$/.test(value.id))) return undefined;
+        if (Object.hasOwn(value, 'id') && !(named && root.FlexOwnTemplates.isId(value.id))) return undefined;
         if (isString(value.builtin) && /^[0-9a-f]{8}$/.test(value.builtin)) return named ? undefined : {key: value.key, builtin: value.builtin};
         if (!isString(value.subject) || !isString(value.body)) return undefined;
         return {key: value.key, ...named && {name: value.name.trim()}, ...Object.hasOwn(value, 'id') && {id: value.id}, subject: value.subject, body: value.body};
@@ -212,6 +213,10 @@
     }
     return {state: result, problems};
   }
+
+  // The key an own template travels under: the key of the built-in “Other issue” type, so that a page without own
+  // templates opens the link's text as an edit of “Other issue” instead of failing on an unknown type.
+  const ownTemplateKey = 'custom';
 
   // Decides how the page opens a decoded template, given the built-in templates by key; template text is
   // checked with FlexTemplating.check. Returns plain data: the key to select, the template that the type opens
@@ -351,5 +356,5 @@
     return machineWriters[format](output);
   }
 
-  root.FlexShareLink = {fingerprint, replaceName, fillName, encode, decode, openTemplate, describeParts, wholeLinkProblem, machineInput, machineOutput, machineFormats, formatMachine, texts};
+  root.FlexShareLink = {fingerprint, replaceName, fillName, encode, decode, openTemplate, ownTemplateKey, describeParts, wholeLinkProblem, machineInput, machineOutput, machineFormats, formatMachine, texts};
 })(window);

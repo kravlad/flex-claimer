@@ -12,7 +12,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 function load(apis) {
   const context = vm.createContext({...apis});
   context.window = context;
-  for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/share-link.js']) {
+  for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/own-templates.js', 'src/share-link.js']) {
     vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, {filename: file});
   }
   return context.FlexShareLink;
@@ -88,6 +88,10 @@ test('a built-in template reference survives a compressed share link', async () 
   const fragment = await shareLink.encode(state);
   assert.match(fragment, /^v1\.[A-Za-z0-9_-]+$/);
   assert.deepEqual(plain(await shareLink.decode(fragment)), {state, problems: []});
+});
+
+test('an own template travels under the key of the built-in "Other issue" type', () => {
+  assert.equal(shareLink.ownTemplateKey, 'custom');
 });
 
 const parts = [

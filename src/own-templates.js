@@ -11,14 +11,26 @@
     return `own:${id}`;
   }
 
+  // The id of the type menu group of the own templates ("My templates"); the page lists the stored templates in it.
+  const groupId = 'own';
+
+  // The type menu key of the "New template…" action leaf, the first leaf of that group; it is no template, and
+  // its id part cannot clash with a template id (newId makes 16 hex chars).
+  const newKey = 'own:new';
+
   // The type menu key of a share link's own template (page-only); it never names a stored own template because
   // parse keeps only ids of 16 lowercase hex chars (see the id check in parse).
   const linkKey = 'own:link';
 
+  // Whether a stored base is on an own template (it names an id) and not on a built-in template (it names a key).
+  function isOwnBase(base) {
+    return base.key === undefined;
+  }
+
   // The type menu key of a stored base: the built-in key of a base on a built-in template, or the menuKey of the
   // own template a base on an own template names, so a base is found in the type menu as the template it names.
   function baseMenuKey(base) {
-    return base.key === undefined ? menuKey(base.id) : base.key;
+    return isOwnBase(base) ? menuKey(base.id) : base.key;
   }
 
   // A new own template id: 16 lowercase hex chars from 8 random bytes, so ids of templates made on different
@@ -26,6 +38,12 @@
   function newId() {
     const bytes = root.crypto.getRandomValues(new Uint8Array(8));
     return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+
+  // Whether a value has the shape of an own template id as newId makes it: a string of 16 lowercase hex chars.
+  // One check for the stored templates (parse) and for the ids a share link carries.
+  function isId(value) {
+    return isString(value) && /^[0-9a-f]{16}$/.test(value);
   }
 
   // Compares names as the user reads them: case is ignored, accents are not ("Late" = "late", "Cafe" ≠ "Café").
@@ -54,7 +72,7 @@
   // and a subject and body that are strings (empty ones are kept: a blank template starts empty) and pass the
   // page's template check, so a kept template can always fill the email.
   function validEntry(item) {
-    return typeof item === 'object' && item !== null && isString(item.id) && /^[0-9a-f]{16}$/.test(item.id) &&
+    return typeof item === 'object' && item !== null && isId(item.id) &&
       filled(item.name) && isString(item.subject) && isString(item.body) && !root.FlexTemplating.check(item.subject, item.body);
   }
 
@@ -107,9 +125,9 @@
     return count;
   }
 
-  // Checks a name the user typed for an own template against the saved list: {name} (trimmed) when it can be saved,
+  // Checks a name the user typed for an own template against the own templates: {name} (trimmed) when it can be saved,
   // {problem: 'empty'} or {problem: 'tooLong'} (longer than maxLength characters, counted as characterCount does)
-  // when it cannot, or {name, clash} with the saved template of the same name (sameName) the user may replace.
+  // when it cannot, or {name, clash} with the own template of the same name (sameName) the user may replace.
   // The template exceptId is the one being saved, so its own name is no clash. A name equal to a built-in issue
   // type's label is valid.
   function checkName(input, list, {maxLength, exceptId}) {
@@ -122,7 +140,7 @@
 
   // Saves the editor's text as an own template and returns {list, template}: the new list and the saved template.
   // Without replace, the template gets id (the caller makes it with newId) and is appended. With replace, the
-  // saved template the user agreed to replace after a name clash keeps its id and its place in the list and takes
+  // own template the user agreed to replace after a name clash keeps its id and its place in the list and takes
   // the new name, text and base; a base on itself would name text that no longer exists, so the replaced template
   // keeps its own base instead (none when it has none), as Save keeps it.
   // base is optional; entries are plain data and the input list is not changed.
@@ -135,6 +153,12 @@
     return {list: list.map(other => other.id === savedId ? template : other), template};
   }
 
+  // A copy of the own template without its base: rename and remove use it when the base is gone or replaced.
+  function withoutBase(template) {
+    const {base, ...unbased} = template;
+    return unbased;
+  }
+
   // A new list where the own template with the id has the editor's subject and body (Save on an own template);
   // its id, name and base stay, so the base still records the text the template was made from.
   function overwrite(list, id, {subject, body}) {
@@ -142,17 +166,18 @@
   }
 
   // A new list where the own template with the id has the given name (already checked with checkName by the
-  // caller); its id, text and base stay, and so does every other template. With replace, the other own template
-  // whose name the user agreed to replace, that template is removed and the templates based on it follow the
+  // caller); its id, text and base stay, and so does every other template. With replace (the other own template
+  // whose name the user agreed to replace), that template is removed and the templates based on it follow the
   // renamed one: their base names its id, and their recorded base text and hidden text stay. The renamed template
   // keeps its own base as saveAs does, except when that base is the replaced template, which no longer exists: it
   // then takes a copy of the base of the replaced template, or none when that has none or is the renamed template.
   function rename(list, id, name, {replace} = {}) {
+    // Whether the template is based on the replaced template and so follows the renamed one.
     const followed = template => replace && isBasedOn(template, replace.id);
     return list.filter(template => !replace || template.id !== replace.id).map(template => {
       if (template.id !== id) return followed(template) ? {...template, base: {...template.base, id}} : template;
       if (!followed(template)) return {...template, name};
-      const {base, ...unbased} = template;
+      const unbased = withoutBase(template);
       return replace.base && replace.base.id !== id ? {...unbased, name, base: {...replace.base}} : {...unbased, name};
     });
   }
@@ -167,8 +192,7 @@
   function remove(list, id) {
     return list.filter(template => template.id !== id).map(template => {
       if (!isBasedOn(template, id)) return template;
-      const {base, ...unbased} = template;
-      return unbased;
+      return withoutBase(template);
     });
   }
 
@@ -184,7 +208,7 @@
   function baseSource(template, list, builtins) {
     const {base} = template;
     if (!base) return undefined;
-    return base.key === undefined ? list.find(other => other.id === base.id) :
+    return isOwnBase(base) ? list.find(other => other.id === base.id) :
       (Object.hasOwn(builtins, base.key) ? builtins[base.key] : undefined);
   }
 
@@ -201,6 +225,7 @@
   function baseNoteShown(template, list, builtins) {
     const current = baseText(template, list, builtins);
     if (!current) return false;
+    // Whether a text {subject, body} equals the base's current text.
     const same = text => text.subject === current.subject && text.body === current.body;
     return !same(template.base) && !(template.base.hidden && same(template.base.hidden));
   }
@@ -233,7 +258,7 @@
   }
 
   root.FlexOwnTemplates = {
-    menuKey, linkKey, baseMenuKey, newId, sameName, sorted, parse, checkName, saveAs, overwrite, rename, remove, dependents,
+    menuKey, groupId, newKey, linkKey, isOwnBase, baseMenuKey, newId, isId, sameName, sorted, parse, checkName, saveAs, overwrite, rename, remove, dependents,
     baseSource, baseText, baseNoteShown, takeBase, hideBaseNote,
   };
 })(window);

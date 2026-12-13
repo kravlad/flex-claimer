@@ -21,10 +21,6 @@ const templateChoice = load();
 // The module's values come from another realm; a JSON round trip makes them comparable with deepEqual.
 const plain = value => JSON.parse(JSON.stringify(value));
 
-test('text makes a template text of the subject and body', () => {
-  assert.deepEqual(plain(templateChoice.text('Late {{date}}', 'I was late.')), {subject: 'Late {{date}}', body: 'I was late.'});
-});
-
 test('trimmed returns the text with the subject and body trimmed and leaves the input unchanged', () => {
   const input = {subject: '  Late {{date}} ', body: '\nI was late.\n\n'};
   assert.deepEqual(plain(templateChoice.trimmed(input)), {subject: 'Late {{date}}', body: 'I was late.'});

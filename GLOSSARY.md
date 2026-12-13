@@ -15,6 +15,11 @@ for good: edits to it apply to the current email only, unless the driver saves t
 as an own template.
 _Avoid_: Default template, override
 
+**Other issue**:
+The built-in issue type for a problem that no other issue type covers; a share link
+whose issue type the app no longer has opens as it.
+_Avoid_: Custom template, custom issue
+
 **Own template**:
 A template that the driver saved under a name of their choosing in their browser.
 It belongs to no issue type; the app lists own templates under "My templates", next

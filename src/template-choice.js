@@ -1,18 +1,13 @@
-// Template choice: the template text ({subject, body}) the page edits, and which template a type menu key stands
+// Template choice: the template text ({subject, body}, the pair the editor, the email and the share link work with,
+// without the name, id or base an own template carries) the page edits, and which template a type menu key stands
 // for. Pure data in and out, no DOM; own template keys come from root.FlexOwnTemplates at call time, so
 // own-templates.js loads first.
 (root => {
   'use strict';
 
-  // A template text: the subject and body pair the editor, the email and the share link work with, without the
-  // name, id or base an own template carries.
-  function text(subject, body) {
-    return {subject, body};
-  }
-
   // A new template text with the subject and body trimmed, as a template is saved.
   function trimmed({subject, body}) {
-    return text(subject.trim(), body.trim());
+    return {subject: subject.trim(), body: body.trim()};
   }
 
   // Whether two template texts have the same subject and body, whatever else either object carries.
@@ -32,13 +27,13 @@
   // linkOwn's text, and own, builtin and base are undefined.
   function resolve(key, {linkTemplates, linkOwn, ownTemplates, builtins}) {
     if (key === root.FlexOwnTemplates.linkKey) {
-      return {template: text(linkOwn.template.subject, linkOwn.template.body), name: linkOwn.name, shared: true};
+      return {template: {subject: linkOwn.template.subject, body: linkOwn.template.body}, name: linkOwn.name, shared: true};
     }
     const own = ownTemplates.find(template => root.FlexOwnTemplates.menuKey(template.id) === key);
     const builtin = own ? undefined : builtins[key], source = linkTemplates[key] || own || builtin;
     const base = own ? {id: own.id, subject: own.subject, body: own.body} : builtin && {key, subject: builtin.subject, body: builtin.body};
-    return {template: text(source.subject, source.body), own, builtin, base, name: own && own.name, shared: false};
+    return {template: {subject: source.subject, body: source.body}, own, builtin, base, name: own && own.name, shared: false};
   }
 
-  root.FlexTemplateChoice = {text, trimmed, same, resolve};
+  root.FlexTemplateChoice = {trimmed, same, resolve};
 })(window);

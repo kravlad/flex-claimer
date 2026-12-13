@@ -25,6 +25,19 @@ test('menuKey prefixes the id with own:', () => {
   assert.equal(ownTemplates.menuKey('0123456789abcdef'), 'own:0123456789abcdef');
 });
 
+test('isId accepts what newId makes and rejects anything else', () => {
+  const crypto = {getRandomValues: array => (array.set([0, 15, 16, 171, 205, 239, 127, 255]), array)};
+  assert.equal(ownTemplates.isId(load({crypto}).newId()), true);
+  for (const value of ['0123456789ABCDEF', '0123456789abcde', '0123456789abcdef0', '0123456789abcdeg', '', 1234567890123456, null, undefined, ['0123456789abcdef']]) {
+    assert.equal(ownTemplates.isId(value), false, String(value));
+  }
+});
+
+test('isOwnBase is true for a base on an own template and false for a base on a built-in template', () => {
+  assert.equal(ownTemplates.isOwnBase({id: firstId, subject: 'S', body: 'B'}), true);
+  assert.equal(ownTemplates.isOwnBase({key: 'late', subject: 'S', body: 'B'}), false);
+});
+
 test('baseMenuKey is the built-in key of a built-in base and the own menu key of an own base', () => {
   assert.equal(ownTemplates.baseMenuKey({key: 'late', subject: 'S', body: 'B'}), 'late');
   assert.equal(ownTemplates.baseMenuKey({id: firstId, subject: 'S', body: 'B'}), `own:${firstId}`);
