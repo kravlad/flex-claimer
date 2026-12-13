@@ -1,7 +1,8 @@
 // Share link encoding: the page's draft travels in the URL fragment as compressed JSON. The module also
 // builds and formats the machine view of an agent link from the email a link carries.
 // Pure data in and out; every web API is read from root at call time so tests can withhold it.
-// Field formats come from root.FlexTemplating, so templating.js loads first.
+// Field formats come from root.FlexTemplating and own template ids are checked by root.FlexOwnTemplates.isId, both
+// read at call time, so templating.js and own-templates.js load first.
 (root => {
   'use strict';
 
@@ -98,15 +99,22 @@
   // and may also keep the valid entries of a part and add a problem for each entry it drops. The label names a
   // part that could not be restored (an English text the page translates, see texts.parts).
   const stateParts = {
-    // A built-in template travels as its key and fingerprint; a custom one carries its sources.
-    // Whether the key exists or the sources are valid templates is left to the page.
+    // A built-in template travels as its key and fingerprint; an edited one carries its sources, and an own template
+    // also its name (opened trimmed) and, when the sender's template is stored, its id (16 lowercase hex characters, as
+    // own template ids are). A name that is not a string, is empty after trimming, or comes with a built-in marker is
+    // damaged, and so is an id that is not valid or comes without a name, so the part is not restored. Whether the key
+    // exists or the sources are valid templates is left to the page; the length of a name is not checked, the name
+    // rules apply when it is saved.
     template: {
       label: 'template',
       check(value) {
         if (!isObject(value) || !isString(value.key) || !value.key) return undefined;
-        if (isString(value.builtin) && /^[0-9a-f]{8}$/.test(value.builtin)) return {key: value.key, builtin: value.builtin};
-        if (isString(value.subject) && isString(value.body)) return {key: value.key, subject: value.subject, body: value.body};
-        return undefined;
+        const named = Object.hasOwn(value, 'name');
+        if (named && !(isString(value.name) && value.name.trim())) return undefined;
+        if (Object.hasOwn(value, 'id') && !(named && root.FlexOwnTemplates.isId(value.id))) return undefined;
+        if (isString(value.builtin) && /^[0-9a-f]{8}$/.test(value.builtin)) return named ? undefined : {key: value.key, builtin: value.builtin};
+        if (!isString(value.subject) || !isString(value.body)) return undefined;
+        return {key: value.key, ...named && {name: value.name.trim()}, ...Object.hasOwn(value, 'id') && {id: value.id}, subject: value.subject, body: value.body};
       },
     },
     // Field values by key; each entry is checked on its own so one bad value drops only itself.
@@ -166,7 +174,7 @@
     },
     notes: {
       templateUpdated: 'The template was updated after this link was made. The email may differ from what the sender saw.',
-      typeRemoved: 'The issue type from this link no longer exists. Its template opened as Custom.',
+      typeRemoved: 'The issue type from this link no longer exists. Its template opened as “Other issue”.',
     },
     parts: Object.fromEntries(Object.entries(stateParts).map(([part, {label}]) => [part, label])),
     field: 'field “{key}”',
@@ -206,13 +214,25 @@
     return {state: result, problems};
   }
 
+  // The key an own template travels under: the key of the built-in “Other issue” type, so that a page without own
+  // templates opens the link's text as an edit of “Other issue” instead of failing on an unknown type.
+  const ownTemplateKey = 'custom';
+
   // Decides how the page opens a decoded template, given the built-in templates by key; template text is
-  // checked with FlexTemplating.check. Returns plain data: the key to select, the template that overrides it
-  // on this page only, and a note id when the page should tell something ('templateUpdated': the built-in
-  // text changed since the link was made; 'typeRemoved': the text of a type that no longer exists opened
-  // as the custom type). Text that fails the check, or a built-in marker of a type that no longer exists,
-  // is not restored: the result holds a template problem, and the key only when the type exists.
+  // checked with FlexTemplating.check. Returns plain data: the key to select, the template that the type opens
+  // with on this page only, instead of its built-in template, and a note id when the page should tell
+  // something ('templateUpdated': the built-in text changed since the link was made; 'typeRemoved': the text
+  // of a type that no longer exists opened as the built-in “Other issue” template, key 'custom'). Text that fails
+  // the check, or a built-in marker
+  // of a type that no longer exists, is not restored: the result holds a template problem, and the key only
+  // when the type exists. A named template (an own template of the sender) stands for no issue type, whatever its
+  // key: it opens as {name, template} without a key or note, plus the link's id when it carries one, and text that
+  // fails the check as a problem alone.
   function openTemplate(template, builtins) {
+    if (template.name !== undefined) {
+      if (root.FlexTemplating.check(template.subject, template.body)) return {problem: {part: 'template'}};
+      return {name: template.name, ...template.id !== undefined && {id: template.id}, template: {subject: template.subject, body: template.body}};
+    }
     const known = Object.hasOwn(builtins, template.key);
     if (template.builtin ? !known : root.FlexTemplating.check(template.subject, template.body)) {
       return known ? {key: template.key, problem: {part: 'template'}} : {problem: {part: 'template'}};
@@ -259,20 +279,21 @@
 
   // What the machine view needs from a decoded link ({state, problems} as decode returns it), worked out from the link
   // and the templates alone, as the form would open it: the template as openTemplate chooses it (a link without one
-  // keeps firstKey, the first type, with the browser's saved template for it, else the built-in), and the template's
-  // defaults for the fields the link does not carry. templates and builtins are templates by key, emailText is the
+  // keeps firstKey, the first type, with its built-in template; a named template opens its text, its name aside), and the template's
+  // defaults for the fields the link does not carry. builtins are the built-in templates by key, emailText is the
   // text FlexTemplating.email adds around a template, name is the saved name. The email is regenerated with the name
   // as the stored email carries it (the placeholder, or none), so the sender's and the reader's names never count as a
   // difference; an email edited by hand is not compared. The name is never missing: without a saved name the {{name}}
   // placeholder stays for the agent to sign. Returns the input of machineOutput: {name, problems} for a link that
   // could not be opened as a whole, else also the stored email, the missing required fields and mismatch, and
-  // notes: ['typeRemoved'] when the template text of a type that no longer exists opened as the custom type (no
+  // notes: ['typeRemoved'] when the template text of a type that no longer exists opened as the built-in “Other
+  // issue” template (no
   // notes key otherwise: the 'templateUpdated' note stays out, as mismatch covers a changed template).
-  function machineInput({state: {template, fields = {}, edits, email}, problems}, {templates, builtins, firstKey, name, emailText}) {
+  function machineInput({state: {template, fields = {}, edits, email}, problems}, {builtins, firstKey, name, emailText}) {
     if (wholeLinkProblem(problems)) return {name, problems};
     const opened = template ? openTemplate(template, builtins) : {};
     const key = opened.key || firstKey;
-    const active = opened.template || templates[key] || builtins[key];
+    const active = opened.template || builtins[key];
     const storedSignature = email && `${email.subject}\n${email.body}`.includes('{{name}}') ? '{{name}}' : '';
     const rules = root.FlexTemplating.fields(active.subject, active.body);
     const values = {...rules.defaults};
@@ -335,5 +356,5 @@
     return machineWriters[format](output);
   }
 
-  root.FlexShareLink = {fingerprint, replaceName, fillName, encode, decode, openTemplate, describeParts, wholeLinkProblem, machineInput, machineOutput, machineFormats, formatMachine, texts};
+  root.FlexShareLink = {fingerprint, replaceName, fillName, encode, decode, openTemplate, ownTemplateKey, describeParts, wholeLinkProblem, machineInput, machineOutput, machineFormats, formatMachine, texts};
 })(window);

@@ -14,11 +14,11 @@
   // Replaces the page at once with the machine view of the agent link in the fragment, so the form is never shown
   // and takes no input: nothing is saved and the address is not rewritten. The view appears once the link is read.
   // format is a result of format(); fragment is the address fragment without '#' (empty: no link, shown as such);
-  // name, templates, builtins, firstKey and emailText are what FlexShareLink.machineInput takes from the page.
-  async function show(format, {fragment, name, templates, builtins, firstKey, emailText}) {
+  // name, builtins, firstKey and emailText are what FlexShareLink.machineInput takes from the page.
+  async function show(format, {fragment, name, builtins, firstKey, emailText}) {
     const share = root.FlexShareLink;
     document.documentElement.lang = 'en';document.body.replaceChildren();
-    const input = fragment ? share.machineInput(await share.decode(fragment), {templates, builtins, firstKey, name, emailText}) : {name, noLink: true};
+    const input = fragment ? share.machineInput(await share.decode(fragment), {builtins, firstKey, name, emailText}) : {name, noLink: true};
     const output = document.createElement('pre');output.id = 'machineView';
     output.textContent = share.formatMachine(share.machineOutput(input), format);
     document.body.append(output);

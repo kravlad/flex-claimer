@@ -16,6 +16,9 @@
 //     lifetimeDays      days a short link lives where the shortener supports a lifetime (a positive whole number)
 //     shorteners        the shorteners in the order they are asked, each with `name` (shown to the driver),
 //                       `api` ("spoo" or "isgd") and `url` (the address of its API)
+//   ownTemplates.nameMaxLength — the longest own template name (a positive integer, in characters as the user
+//     sees them, i.e. grapheme clusters as characterCount in src/own-templates.js counts them, after trimming); a
+//     longer name is not saved.
 //
 // translations/ru.json — Russian UI translations. English is the default language; keys are the English UI strings.
 //   The build warns about each UI text of the page that has no translation (see scripts/ui-strings.mjs).
@@ -51,7 +54,7 @@ const emailTextKeys = ['overnight', 'endingAt', 'stationLabel', 'detailsLabel', 
 // and short link texts can be checked for translations.
 const context = vm.createContext({URL});
 context.window = context;
-for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/share-link.js', 'src/short-link.js']) {
+for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/own-templates.js', 'src/share-link.js', 'src/short-link.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, {filename: file});
 }
 const {check} = context.FlexTemplating;
@@ -78,6 +81,7 @@ function checkConfig(config) {
     if (typeof config.emailText?.[key] !== 'string' || !config.emailText[key]) errors.push(`config.json: emailText.${key} must be a non-empty string`);
   }
   errors.push(...context.FlexShortLink.checkConfig(config.shortLinks));
+  if (!Number.isInteger(config.ownTemplates?.nameMaxLength) || config.ownTemplates.nameMaxLength < 1) errors.push('config.json: ownTemplates.nameMaxLength must be a positive integer');
 }
 
 function checkTranslations(ru) {

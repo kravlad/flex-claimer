@@ -15,11 +15,14 @@ station, details and sign-off), the leftover template variable tests
 (`ui-strings.test.mjs`: the texts found by parsing the page's HTML and scripts, so comments, strings and character references are handled correctly), and the share link module tests
 (`share-link.test.mjs`: fingerprints, name placeholders (whole words only),
 compressed and uncompressed encoding, versions, damaged and partially valid links
-(a name field is dropped silently), how an opened template is applied, the
+(a name field is dropped silently), an own template's name and id (the name kept
+trimmed; a damaged name, or an id that is not valid or comes without a name, drops
+the template), how an opened template is applied (a named template
+opens for no issue type), the
 notice texts, and the machine view of a link: what it reads from a link and the
 templates (template choice, field defaults, missing fields, the mismatch warning and
 the removed type note), `complete` and `problems`, and its
-JSON and text formatting), and the short link module tests (`short-link.test.mjs`:
+JSON and text formatting), the short link module tests (`short-link.test.mjs`:
 each shortener's request and answer with a fake `fetch` and clock (the URL encoding of the
 long link, the spoo.me expiry from the lifetime, service errors read before the HTTP status,
 HTTP errors, unreadable answers and network errors), the result as a tagged value (`ok: true`
@@ -29,8 +32,20 @@ cache (a repeated or concurrent call for the same link makes one request, a fail
 kept, a short link with a lifetime is asked for again once the lifetime has passed on a
 movable clock, a permanent one is kept), the status texts for a given copied text with
 and without translation, and the check of the `shortLinks` section of `config.json` (a
-lifetime must be a positive whole number, `null` is rejected)), without installing npm
-dependencies.
+lifetime must be a positive whole number, `null` is rejected)), the own templates module tests
+(`own-templates.test.mjs`: menu keys and ids, names compared without case, the
+alphabetical order, reading stored own templates and their bases (invalid entries
+and bases are dropped), name checks (the length counts characters as the user sees
+them), saving, replacing (a template replaced from itself keeps its base) and
+overwriting a template, renaming one (over another template of the same name, whose
+dependents then follow the renamed one) and removing one (templates based on a
+removed one lose their base), and following the base: the menu key and the template
+it names, its current text, the base note with its hidden text, and taking the base
+text again), and the template choice module tests
+(`template-choice.test.mjs`: the template text, trimming and comparing it, and what a
+type menu key stands for: the share link's, the own or the built-in template and the
+base a template saved from it gets, none for a share link's own template), without
+installing npm dependencies.
 
 Browser checks use Python 3 and Playwright. Install Playwright in a virtual
 environment (`python -m pip install playwright`) and provide Chromium: the runner
@@ -46,7 +61,7 @@ python3 tests/optional-fields.browser.py
 
 The browser suite loads the built HTML through a local Playwright route; it needs
 no server or external network access. Each test gets fresh browser storage. It
-checks default templates, template editing/reset/persistence, conditions and
+checks default templates, the "My templates" group and its order, "New template…" and its dialog (the base choices and their preselection, creating from a built-in, an own or a blank base, the name rules, Cancel and Escape), the "Made from" line, "Use base template text", the base note and Hide, bases gone on load, renaming and deleting own templates (the confirmation, the templates that lose their base, the selection afterwards and manual email edits kept), live template editing (manual email edits kept, invalid text keeping the last valid email and disabling the save buttons), Discard edits, Save as a separate template and Save, the name rules and the replace question (naming the templates based on the replaced one, which then follow the new text), own templates across reloads and without browser storage, stored per-type replacements ignored and dropped, the machine view without a template using the first type's built-in template, conditions and
 comments, required field validation, custom text fields, defaults and manual
 input priority (including cleared fields), the copy menu (its icon toggle with a
 translated name and tooltip, the More group: collapsed on every opening, its
@@ -58,9 +73,14 @@ drafts, time field layout, and the Russian mobile form. It also checks share
 links: copying the link (including the manual fallback), the draft kept in the
 address bar without new history entries and restored on reload, opening a link
 in a fresh or a saved browser without changing its storage, the sender's name in
-field values, built-in template markers, damaged links (an unreadable link stays in
+field values, built-in template markers, links with an own template (its name, id
+and text without a base, opened under its name at the end of "My templates" without
+changing storage, or as a page-only edit of the stored own template with that id,
+"Save as a separate template" prefilled with its name, damaged names), the hint of
+"Other issue" in both languages, damaged links (an unreadable link stays in
 the address until the first edit), links pasted into an open tab, unknown issue
-types, and links without compression support. The machine view
+types (opened as "Other issue", which no longer opens the editor), and links without
+compression support. The machine view
 (`?view=json` and `?view=text`) is checked for the stored email with and without a
 saved name and problems, empty required fields (a required name without a saved name
 is not empty), missing recipients, damaged or missing links, a changed template, a removed issue type, an

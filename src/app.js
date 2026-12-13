@@ -5,14 +5,17 @@
   const {config,translations,templates} = window.FLEX_CLAIMER_DATA;
   const russian = translations.ru;
   // Issue type menu: groups sorted by name, each with its templates in file-name order, then the templates
-  // without a group. Built before the translatable text is collected below, so its labels get translated.
+  // without a group, then the "My templates" group (id FlexOwnTemplates.groupId): its first leaf is the "New template…" action, the own
+  // templates follow through setItems. Built before the translatable text is collected below, so its labels get translated.
   const groups = new Map(), ungrouped = [];
   for (const [key,{label,group}] of Object.entries(templates)) {
     if (!group) ungrouped.push({key,label});
     else { if (!groups.has(group)) groups.set(group,[]); groups.get(group).push({key,label}); }
   }
-  const typeTree = [...[...groups].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([label,items])=>({label,items})),...ungrouped];
-  const typeMenu = FlexTypeMenu.create({container:$('typeMenu'),input:$('type'),labelId:'typeLabel',tree:typeTree});
+  const typeTree = [...[...groups].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([label,items])=>({label,items})),...ungrouped,{id:FlexOwnTemplates.groupId,label:'My templates',items:[{key:FlexOwnTemplates.newKey,label:'New template…',action:true}]}];
+  // "New template…" opens the dialog of the own template actions, which are created below, once the state and the
+  // editor functions they need exist; onAction calls through ownTemplateActions at activation, by when it is set.
+  const typeMenu = FlexTypeMenu.create({container:$('typeMenu'),input:$('type'),labelId:'typeLabel',tree:typeTree,onAction:()=>ownTemplateActions.openNewTemplate()});
   $('type').value = typeMenu.firstKey;typeMenu.sync();
   let language = 'en';
   const staticText = [...document.querySelectorAll('[data-i18n]')].map(el=>({el,source:el.textContent}));
@@ -22,6 +25,8 @@
   // called again on a language switch.
   const dynamicText = new Map();
   const t = text => language === 'ru' ? (russian[text] ?? text) : text;
+  // Fills the {key} placeholders of a translated text from values; a function replacer keeps "$" in a value literal.
+  function format(text,values){return text.replace(/\{(\w+)\}/g,(match,key)=>Object.hasOwn(values,key)?values[key]:match);}
   function setUiText(id,source,suffix='') {
     setUiTextBy(id,()=>t(source)+suffix);
   }
@@ -31,6 +36,8 @@
     dynamicText.set(id,produce);
     $(id).textContent=produce();
   }
+  // Shows text as given, never translated, now or after a later language change (an own template's name).
+  function setPlainText(id,text){dynamicText.delete(id);$(id).textContent=text;}
   function applyLanguage() {
     document.documentElement.lang=language;
     document.title=t('Flex Claimer — contact support');
@@ -57,14 +64,13 @@
   }
   const defaults = templates;
   const emailText = config.emailText;
-  let preferences = {templates:{}};
+  // Stored per-type replacements of built-in templates (a `templates` key) are not read, so the next save drops them.
+  // ownTemplates: the own templates (see own-templates.js), read once and written back by savePreferences.
+  let preferences = {ownTemplates:[]};
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
     if (saved && typeof saved === 'object') {
-      for (const key of Object.keys(defaults)) {
-        const t = saved.templates?.[key];
-        if (t && typeof t.subject === 'string' && typeof t.body === 'string' && !FlexTemplating.check(t.subject,t.body)) preferences.templates[key] = {subject:t.subject,body:t.body};
-      }
+      preferences.ownTemplates=FlexOwnTemplates.parse(saved.ownTemplates,defaults);
       if(typeof saved.name === 'string')preferences.name=saved.name;
       if(saved.language==='en'||saved.language==='ru')preferences.language=saved.language;
       if(saved.addresses&&typeof saved.addresses==='object'){
@@ -77,7 +83,7 @@
   const savedName=()=>preferences.name||'';
   // ?view=json or ?view=text shows the machine view of an agent link instead of the form; the form is not wired then.
   const machineFormat=FlexMachineView.format(location.search);
-  if(machineFormat){FlexMachineView.show(machineFormat,{fragment:location.hash.slice(1),name:savedName(),templates:preferences.templates,builtins:defaults,firstKey:typeMenu.firstKey,emailText});return;}
+  if(machineFormat){FlexMachineView.show(machineFormat,{fragment:location.hash.slice(1),name:savedName(),builtins:defaults,firstKey:typeMenu.firstKey,emailText});return;}
   $('name').value = preferences.name || '';
   $('sendSupport').checked=config.recipients.support.checked;$('sendJeff').checked=config.recipients.jeff.checked;$('sendCustom').checked=false;
   $('emailSupport').value=config.recipients.support.address;
@@ -96,7 +102,23 @@
   }
   // Templates opened from a share link, by issue type: they apply to this page only and are never saved.
   const linkTemplates = {};
-  function activeTemplate(){const key=$('type').value;return linkTemplates[key] || preferences.templates[key] || defaults[key];}
+  // The own template of the sender opened from a share link, {name, id, template} (id only when the link carried one),
+  // shown in the type menu under FlexOwnTemplates.linkKey; undefined while the page has none. A link whose id names an
+  // own template stored on this page does not set it (see applyShareLink).
+  let linkOwn;
+  // What the type menu's selected key stands for (see FlexTemplateChoice.resolve): its template is the active template the
+  // editor starts from, own the selected own template (undefined while a built-in issue type is selected).
+  function templateChoice(){return FlexTemplateChoice.resolve($('type').value,{linkTemplates,linkOwn,ownTemplates:preferences.ownTemplates,builtins:defaults});}
+  // Fills the "My templates" group with the own templates sorted by name, then the own template of a share link while
+  // the page has one; names show as typed, untranslated.
+  function showOwnTemplates(){
+    const items=FlexOwnTemplates.sorted(preferences.ownTemplates).map(own=>({key:FlexOwnTemplates.menuKey(own.id),label:own.name}));
+    if(linkOwn)items.push({key:FlexOwnTemplates.linkKey,label:linkOwn.name});
+    typeMenu.setItems(FlexOwnTemplates.groupId,items);
+  }
+  // The editor's working copy of the active template: the email and the share link are built from it. Loading the
+  // editor resets it to the active template; each valid edit replaces it for this email only, nothing is stored.
+  let workingTemplate;
   const fieldIds = ['date', 'start', 'end', 'station', 'name', 'details'];
   const fieldInputs = new Map(fieldIds.map(id=>[id,$(id)]));
   const editedFields = new Set(preferences.name?['name']:[]);
@@ -134,9 +156,9 @@
     timeRow.hidden=!activeFields.has('start')&&!activeFields.has('end');
     timeRow.classList.toggle('single-field',activeFields.has('start')!==activeFields.has('end'));
   }
-  // Regenerates the subject and body from the active template and the field inputs (see FlexTemplating.email).
+  // Regenerates the subject and body from the working template and the field inputs (see FlexTemplating.email).
   function render(){
-    const {subject,body}=FlexTemplating.email(activeTemplate(),Object.fromEntries([...fieldInputs].map(([key,input])=>[key,input.value])),emailText);
+    const {subject,body}=FlexTemplating.email(workingTemplate,Object.fromEntries([...fieldInputs].map(([key,input])=>[key,input.value])),emailText);
     $('subject').value=subject;
     $('body').value=body;
     edited=false;pending=false;$('pendingNotice').hidden=true;setUiText('draftBadge','Template');setUiText('error','');setUiText('actionStatus','');
@@ -147,13 +169,62 @@
     if(edited){pending=true;$('pendingNotice').hidden=false;}else render();
   }
   function fieldChanged(event){editedFields.add(event.target.dataset.fieldKey||event.target.id);event.target.setCustomValidity('');parametersChanged();}
+  // Enables or disables both save buttons: a template that fails the check cannot be saved either way.
+  function setSaveEnabled(enabled){for(const id of ['saveOwnTemplate','saveAsTemplate'])$(id).disabled=!enabled;}
+  // Loads the active template into the editor and the working copy and rebuilds the fields; shows the own template's (or a
+  // share link's own template's) name or the type's label and hint, hides Save, Rename and Delete unless a stored own
+  // template is selected and shows the loaded text's check result (checkEditor): the status and the save buttons.
   function loadEditor(){
-    const t=activeTemplate();$('templateSubject').value=t.subject;$('templateBody').value=t.body;
-    updateFields(t);
-    setUiText('typeButtonText',defaults[$('type').value].label);setUiText('typeHint',defaults[$('type').value].hint);setUiText('templateStatus','');
-    if($('type').value==='custom')$('templateEditor').open=true;
+    const {template:t,own,builtin,name}=templateChoice();
+    $('templateSubject').value=t.subject;$('templateBody').value=t.body;
+    workingTemplate={subject:t.subject,body:t.body};updateFields(t);
+    // A named template shows its name as typed and has no issue-type hint.
+    if(name!==undefined)setPlainText('typeButtonText',name);else setUiText('typeButtonText',builtin.label);
+    setUiText('typeHint',builtin?builtin.hint:'');for(const id of ['saveOwnTemplate','renameOwnTemplate','deleteOwnTemplate'])$(id).hidden=!own;
+    checkEditor();showBase();
+  }
+  // Shows, for the selected own template with a live base (FlexOwnTemplates.baseSource), the editor's "Made from" line with
+  // the base's name (a built-in label translated, an own name as typed) and its "Use base template text" button; hides
+  // them for built-in and link templates and for own templates without a live base. The note under the type menu shows
+  // while FlexOwnTemplates.baseNoteShown holds for the selected own template. Called whenever the selection or the stored
+  // list changes, so the line, the button and the note stay in step.
+  function showBase(){
+    const {own}=templateChoice(),source=own&&FlexOwnTemplates.baseSource(own,preferences.ownTemplates,defaults);
+    $('baseNotice').hidden=!own||!FlexOwnTemplates.baseNoteShown(own,preferences.ownTemplates,defaults);
+    $('baseInfo').hidden=!source;
+    if(!source)return;
+    if(FlexOwnTemplates.isOwnBase(own.base))setPlainText('baseName',source.name);else setUiText('baseName',source.label);
   }
   $('type').addEventListener('change',()=>{loadEditor();parametersChanged();});
+  // Checks the editor's current subject and body: an empty one (after trim) or one that fails FlexTemplating.check shows
+  // why in #templateStatus and disables both save buttons, valid text clears the status and enables them. Returns
+  // whether the text is valid.
+  function checkEditor(){
+    const subject=$('templateSubject').value,body=$('templateBody').value;
+    const problem=!subject.trim()||!body.trim()?{message:'Enter a template subject and body.'}:FlexTemplating.check(subject,body);
+    if(problem)setUiText('templateStatus',problem.message,problem.detail);else setUiText('templateStatus','');
+    setSaveEnabled(!problem);
+    return !problem;
+  }
+  // Each valid edit of the template editor becomes the working copy and rebuilds the email like a details change.
+  // A template that fails the check only shows why in #templateStatus and cannot be saved: the working copy and the
+  // email keep their last valid form.
+  function templateEdited(){
+    if(!checkEditor())return;
+    workingTemplate={subject:$('templateSubject').value,body:$('templateBody').value};updateFields(workingTemplate);parametersChanged();
+  }
+  for(const id of ['templateSubject','templateBody'])$(id).addEventListener('input',templateEdited);
+  // The own template editor actions (Save as a separate template, Save, Rename, Delete, the base buttons and the New
+  // template dialog, see own-template-actions.js) are wired here, where every handler around them is wired; the page's
+  // state reaches them through these deps, so this file stays its owner. preferences and linkTemplates are never
+  // rebound, so the objects are passed; linkOwn and workingTemplate are rebound, so they go through functions.
+  const ownTemplateActions=FlexOwnTemplateActions.create({
+    preferences,savePreferences,linkTemplates,dropLinkOwn:()=>{linkOwn=undefined;},workingTemplate:()=>workingTemplate,templateChoice,
+    builtins:defaults,nameMaxLength:config.ownTemplates.nameMaxLength,typeMenu,typeTree,t,format,setUiText,setPlainText,
+    showOwnTemplates,loadEditor,parametersChanged,showBase,
+  });
+  // Puts the editor and the working copy back to the active template; the email follows as after an edit.
+  $('discardTemplateEdits').addEventListener('click',()=>{loadEditor();parametersChanged();});
   for(const id of fieldIds)$(id).addEventListener('input',fieldChanged);
   for(const id of ['subject','body'])$(id).addEventListener('input',()=>{edited=true;setUiText('draftBadge','Edited by you');setUiText('error','');setUiText('actionStatus','');});
   $('name').addEventListener('change',savePreferences);
@@ -165,19 +236,6 @@
   $('emailCustom').addEventListener('input',()=>{linkAddress=false;});
   $('language').addEventListener('change',()=>{language=$('language').value==='en'?'en':'ru';applyLanguage();savePreferences();});
   $('regenerate').addEventListener('click',render);
-  function replaceTemplate(callback){
-    if(edited&&!window.confirm(t('Replace your manual email edits with the template text?')))return;
-    callback();delete linkTemplates[$('type').value];const stored=savePreferences();loadEditor();render();
-    setUiText('templateStatus',stored?'Template saved in this browser.':'Template applied. Browser storage is unavailable, so it may be lost after closing the page.');
-  }
-  $('saveTemplate').addEventListener('click',()=>{
-    const subject=$('templateSubject').value.trim(),body=$('templateBody').value.trim();
-    if(!subject||!body){setUiText('templateStatus','Enter a template subject and body.');return;}
-    const problem=FlexTemplating.check(subject,body);
-    if(problem){setUiText('templateStatus',problem.message,problem.detail);return;}
-    replaceTemplate(()=>{preferences.templates[$('type').value]={subject,body};});
-  });
-  $('resetTemplate').addEventListener('click',()=>{if(!window.confirm(t('Restore the default template for this issue type?')))return;replaceTemplate(()=>{delete preferences.templates[$('type').value];});});
   function validate(){
     setUiText('error','');
     for(const input of fieldInputs.values()){
@@ -218,12 +276,17 @@
     const link=document.createElement('a');link.href=url;document.body.appendChild(link);link.click();link.remove();
     setUiText('actionStatus','Your mail app was requested to open. If no draft appeared, use Copy text.');
   });
-  // The state a share link carries (see share-link.js). A built-in template travels as a fingerprint,
-  // only touched fields travel, and the sender's name is replaced with {{name}} in field values, edits and the email;
-  // the name and language never travel.
+  // The state a share link carries (see share-link.js). The working template of a built-in type travels as a
+  // fingerprint while it equals the built-in text and as its text otherwise; with an own template (stored, or opened from
+  // a share link) selected it travels as its name, id (the stored template's, or the one the opened link carried, if any)
+  // and text under FlexShareLink.ownTemplateKey, without its base. Only touched fields
+  // travel, and the sender's name is replaced with {{name}} in field values, edits and the email; the name and
+  // language never travel.
   function shareState(){
-    const key=$('type').value,active=activeTemplate(),builtin=defaults[key];
-    const template=active.subject===builtin.subject&&active.body===builtin.body?{key,builtin:FlexShareLink.fingerprint(builtin.subject,builtin.body)}:{key,subject:active.subject,body:active.body};
+    const key=$('type').value,active=workingTemplate,choice=templateChoice(),{builtin}=choice;
+    const id=choice.own?.id??linkOwn?.id;
+    const template=choice.name!==undefined?{key:FlexShareLink.ownTemplateKey,name:choice.name,...id&&{id},subject:active.subject,body:active.body}:
+      FlexTemplateChoice.same(active,builtin)?{key,builtin:FlexShareLink.fingerprint(builtin.subject,builtin.body)}:{key,subject:active.subject,body:active.body};
     const withoutName=text=>FlexShareLink.replaceName(text,$('name').value);
     const fields={};
     for(const field of editedFields)if(field!=='name')fields[field]=withoutName(fieldInputs.get(field).value);
@@ -259,7 +322,7 @@
     $('linkNotice').hidden=!linkMessages.length;
   }
   // Opens the draft in the address fragment on this page only: nothing from a link is saved, so the
-  // recipient's stored templates, name, custom address and language stay as they were. Resolves to whether
+  // recipient's stored name, custom address and language stay as they were. Resolves to whether
   // the draft was applied; a link that cannot be read at all is not, and stays in the address.
   async function openShareLink(){
     const fragment=location.hash.slice(1);
@@ -273,11 +336,20 @@
     const unreadable=FlexShareLink.wholeLinkProblem(problems);
     if(unreadable){linkMessages.push(()=>t(linkTexts.unreadable[unreadable.part]));showLinkNotice();return false;}
     if(template){
-      // A built-in marker opens the current built-in text, even over the recipient's saved version; the text of a
-      // type that no longer exists opens as the custom template; a template that is not restored leaves a known
-      // type with the recipient's usual template for it.
+      // A built-in marker opens the current built-in text; the text of a type that no longer exists opens as the
+      // built-in “Other issue” template (key 'custom'); a template that is not restored leaves a known type with its built-in template. A named
+      // template (the sender's own template) whose id names an own template stored on this page opens as a page-only edit
+      // of that template: the link's text replaces its stored text until the page closes, nothing is saved. Any other
+      // named template opens under its name as the last item of "My templates", for this page only, and keeps its id so
+      // that a link made from it carries the id on.
       const opened=FlexShareLink.openTemplate(template,defaults);
-      if(opened.template)linkTemplates[opened.key]=opened.template;
+      if(opened.name!==undefined){
+        const stored=opened.id!==undefined&&preferences.ownTemplates.some(own=>own.id===opened.id);
+        if(stored){const key=FlexOwnTemplates.menuKey(opened.id);linkTemplates[key]=opened.template;$('type').value=key;}
+        else{linkOwn={name:opened.name,...opened.id!==undefined&&{id:opened.id},template:opened.template};showOwnTemplates();$('type').value=FlexOwnTemplates.linkKey;}
+        typeMenu.sync();
+      }
+      else if(opened.template)linkTemplates[opened.key]=opened.template;
       if(opened.key){$('type').value=opened.key;typeMenu.sync();}
       if(opened.note)linkMessages.push(()=>t(linkTexts.notes[opened.note]));
       if(opened.problem)problems.unshift(opened.problem);
@@ -454,7 +526,7 @@
   }
   for(const [kind,{shortButton}] of Object.entries(copiedLinks))$(shortButton).addEventListener('click',()=>copyShortLink(kind));
   $('blockForm').addEventListener('submit',event=>{event.preventDefault();$('createEmail').click();});
-  applyLanguage();updateRecipientHint();loadEditor();render();
+  applyLanguage();updateRecipientHint();showOwnTemplates();loadEditor();render();
   // Once the link is processed, user edits write the draft; only an applied draft replaces the link at once,
   // so an unreadable link stays in the address (and shows its notice on reload) until the first edit.
   const shareLinkOpening=openShareLink().then(applied=>{linkOpened=true;if(applied)return writeShareLink();});

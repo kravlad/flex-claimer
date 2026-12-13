@@ -23,5 +23,8 @@
       {"name": "is.gd", "api": "isgd", "url": "https://is.gd/create.php"},
       {"name": "v.gd", "api": "isgd", "url": "https://v.gd/create.php"}
     ]
+  },
+  "ownTemplates": {
+    "nameMaxLength": 80
   }
 }
