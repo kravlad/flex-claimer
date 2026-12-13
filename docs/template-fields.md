@@ -48,11 +48,14 @@ template. "New template…", the first item of "My templates", creates an own
 template from a base template of your choice (a built-in template, an own
 template, or "Blank" for an empty one). The editor of an own template shows which
 template it was made from; "Use base template text" takes the base's current
-text again, and a note under the issue type tells when the base text has changed
-since ("Hide" dismisses it until the base changes again). "Rename" and "Delete
-template" act on the selected own template; own templates made from a deleted
-one keep their text and lose the link to it. "Discard edits" puts the editor back to the active template, which for a
-built-in template is the current repository version. Values are kept while
+text again at once, and a note under the issue type tells when the base text has
+changed since ("Hide" dismisses it until the base changes again). "Rename" and
+"Delete template" act on the selected own template; own templates made from a
+deleted one keep their text and lose the link to it. When the name you save,
+create or rename an own template under belongs to another own template and you
+replace that one, the own templates made from it follow the new text. "Discard
+edits" puts the editor back to the active template, which for a built-in
+template is the current repository version. Values are kept while
 switching or editing templates in the current page; custom input values are not
 stored across page reloads.
 

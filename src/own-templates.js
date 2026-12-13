@@ -1,13 +1,20 @@
 // Own templates: the email templates the user saves under a name of their own, kept in the stored preferences
 // as plain data. The module reads them back from storage, checks names, sorts them and builds the updated list
-// on saving, renaming, deleting and following the base template. Pure data in and out; every web API is read from root at call time so tests can withhold it.
-// Template checks come from root.FlexTemplating, so templating.js loads first.
+// on saving, renaming (also over another template of the same name), deleting and following the base template.
+// Pure data in and out; every web API is read from root at call time so tests can withhold it. Template checks come
+// from root.FlexTemplating, so templating.js loads first.
 (root => {
   'use strict';
 
   // The type menu key of an own template; built-in issue type keys never contain ':', so keys cannot clash.
   function menuKey(id) {
     return `own:${id}`;
+  }
+
+  // The type menu key of a stored base: the built-in key of a base on a built-in template, or the menuKey of the
+  // own template a base on an own template names, so a base is found in the type menu as the template it names.
+  function baseMenuKey(base) {
+    return base.key === undefined ? menuKey(base.id) : base.key;
   }
 
   // A new own template id: 16 lowercase hex chars from 8 random bytes, so ids of templates made on different
@@ -67,7 +74,8 @@
   // by issue type key. Storage may hold anything, so a value that is not a list reads as no own templates, and an
   // entry that is not validEntry, or repeats the id or the name (sameName) of an entry kept before it, is dropped.
   // Kept entries are plain data {id, name (trimmed), subject, body, base?}; a subject or body may be empty (a blank
-  // template). A base that readBase rejects is dropped and its template kept. Names longer than the configured maximum are kept: the limit applies to saving.
+  // template). A base that readBase rejects is dropped and its template kept. Names longer than the configured
+  // maximum are kept: the limit applies to saving.
   function parse(value, builtins) {
     if (!Array.isArray(value)) return [];
     const kept = [], storedBases = new Map();
@@ -130,16 +138,31 @@
   }
 
   // A new list where the own template with the id has the given name (already checked with checkName by the
-  // caller); its id, text and base stay, and so does every other template.
-  function rename(list, id, name) {
-    return list.map(template => template.id === id ? {...template, name} : template);
+  // caller); its id, text and base stay, and so does every other template. With replace, the other own template
+  // whose name the user agreed to replace, that template is removed and the templates based on it follow the
+  // renamed one: their base names its id, and their recorded base text and hidden text stay. The renamed template
+  // keeps its own base as saveAs does, except when that base is the replaced template, which no longer exists: it
+  // then takes a copy of the base of the replaced template, or none when that has none or is the renamed template.
+  function rename(list, id, name, {replace} = {}) {
+    const followed = template => replace && isBasedOn(template, replace.id);
+    return list.filter(template => !replace || template.id !== replace.id).map(template => {
+      if (template.id !== id) return followed(template) ? {...template, base: {...template.base, id}} : template;
+      if (!followed(template)) return {...template, name};
+      const {base, ...unbased} = template;
+      return replace.base && replace.base.id !== id ? {...unbased, name, base: {...replace.base}} : {...unbased, name};
+    });
+  }
+
+  // Whether the template's base is the own template with the id.
+  function isBasedOn(template, id) {
+    return Boolean(template.base) && template.base.id === id;
   }
 
   // A new list without the own template with the id (deleting it). A template based on it keeps its text and
   // loses its base, as the base text no longer exists to follow; other templates stay as they are.
   function remove(list, id) {
     return list.filter(template => template.id !== id).map(template => {
-      if (!template.base || template.base.id !== id) return template;
+      if (!isBasedOn(template, id)) return template;
       const {base, ...unbased} = template;
       return unbased;
     });
@@ -148,17 +171,23 @@
   // The own templates whose base is the own template with the id, in menu order (sorted): the ones that lose
   // their link when it is deleted.
   function dependents(list, id) {
-    return sorted(list).filter(template => template.base && template.base.id === id);
+    return sorted(list).filter(template => isBasedOn(template, id));
   }
 
-  // The current text {subject, body} of the template's base: the built-in template of its key in builtins, or the
-  // stored text of the own template of its id in list. Undefined when the template has no base or the base no
-  // longer exists, so a caller treats both as no base to follow.
-  function baseText(template, list, builtins) {
+  // The template the template's base names, as stored: the built-in template of its key in builtins, or the own
+  // template of its id in list. Undefined when the template has no base or the base no longer exists, so a caller
+  // treats both as no base to follow.
+  function baseSource(template, list, builtins) {
     const {base} = template;
     if (!base) return undefined;
-    const source = base.key === undefined ? list.find(other => other.id === base.id) :
+    return base.key === undefined ? list.find(other => other.id === base.id) :
       (Object.hasOwn(builtins, base.key) ? builtins[base.key] : undefined);
+  }
+
+  // The current text {subject, body} of the template's base: the text of its baseSource. Undefined when there is
+  // no such template, so a caller treats it as no base to follow.
+  function baseText(template, list, builtins) {
+    const source = baseSource(template, list, builtins);
     return source ? {subject: source.subject, body: source.body} : undefined;
   }
 
@@ -172,13 +201,20 @@
     return !same(template.base) && !(template.base.hidden && same(template.base.hidden));
   }
 
+  // A new list where the own template with the id is replaced by update(template, current), current being the
+  // current text of its base (baseText); a template without a live base stays as it is, as do all the others.
+  function updateWithBase(list, id, builtins, update) {
+    return list.map(template => {
+      const current = template.id === id ? baseText(template, list, builtins) : undefined;
+      return current ? update(template, current) : template;
+    });
+  }
+
   // A new list where the own template with the id takes the current text of its base ("Use base template text"):
   // its subject and body and its recorded base text become the base's current text, and base.hidden is dropped, as
   // the text is no longer behind the base. A copy of the list with the template unchanged when it has no live base.
   function takeBase(list, id, builtins) {
-    return list.map(template => {
-      const current = template.id === id ? baseText(template, list, builtins) : undefined;
-      if (!current) return template;
+    return updateWithBase(list, id, builtins, (template, current) => {
       const {hidden, ...base} = template.base;
       return {...template, ...current, base: {...base, ...current}};
     });
@@ -188,14 +224,12 @@
   // so baseNoteShown is false until the base text changes again; the template's text and recorded base text stay.
   // A copy of the list with the template unchanged when it has no live base.
   function hideBaseNote(list, id, builtins) {
-    return list.map(template => {
-      const current = template.id === id ? baseText(template, list, builtins) : undefined;
-      return current ? {...template, base: {...template.base, hidden: current}} : template;
-    });
+    return updateWithBase(list, id, builtins,
+      (template, current) => ({...template, base: {...template.base, hidden: current}}));
   }
 
   root.FlexOwnTemplates = {
-    menuKey, newId, sameName, sorted, parse, checkName, saveAs, overwrite, rename, remove, dependents, baseText, baseNoteShown,
-    takeBase, hideBaseNote,
+    menuKey, baseMenuKey, newId, sameName, sorted, parse, checkName, saveAs, overwrite, rename, remove, dependents,
+    baseSource, baseText, baseNoteShown, takeBase, hideBaseNote,
   };
 })(window);

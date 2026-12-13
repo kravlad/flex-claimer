@@ -13,7 +13,7 @@
     else { if (!groups.has(group)) groups.set(group,[]); groups.get(group).push({key,label}); }
   }
   const typeTree = [...[...groups].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([label,items])=>({label,items})),...ungrouped,{id:'own',label:'My templates',items:[{key:'own:new',label:'New template…',action:true}]}];
-  const typeMenu = FlexTypeMenu.create({container:$('typeMenu'),input:$('type'),labelId:'typeLabel',tree:typeTree,onAction:()=>openNewTemplate()});
+  const typeMenu = FlexTypeMenu.create({container:$('typeMenu'),input:$('type'),labelId:'typeLabel',tree:typeTree,onAction:openNewTemplate});
   $('type').value = typeMenu.firstKey;typeMenu.sync();
   let language = 'en';
   const staticText = [...document.querySelectorAll('[data-i18n]')].map(el=>({el,source:el.textContent}));
@@ -21,6 +21,8 @@
     .flatMap(([selector,attribute])=>[...document.querySelectorAll(`[${selector}]`)].map(el=>({el,attribute,source:el.getAttribute(attribute)})));
   const dynamicText = new Map();
   const t = text => language === 'ru' ? (russian[text] ?? text) : text;
+  // Fills the {key} placeholders of a translated text from values; a function replacer keeps "$" in a value literal.
+  function format(text,values){return text.replace(/\{(\w+)\}/g,(match,key)=>Object.hasOwn(values,key)?values[key]:match);}
   function setUiText(id,source,suffix='') {
     dynamicText.set(id,{source,suffix});
     $(id).textContent=t(source)+suffix;
@@ -162,17 +164,17 @@
     if($('type').value==='custom')$('templateEditor').open=true;
     showBase();
   }
-  // Shows, for the selected own template with a live base (FlexOwnTemplates.baseText), the editor's "Made from" line with
+  // Shows, for the selected own template with a live base (FlexOwnTemplates.baseSource), the editor's "Made from" line with
   // the base's name (a built-in label translated, an own name as typed) and its "Use base template text" button; hides
   // them for built-in and link templates and for own templates without a live base. The note under the type menu shows
   // while FlexOwnTemplates.baseNoteShown holds for the selected own template. Called whenever the selection or the stored
   // list changes, so the line, the button and the note stay in step.
   function showBase(){
-    const {own}=templateChoice(),live=own&&FlexOwnTemplates.baseText(own,preferences.ownTemplates,defaults);
+    const {own}=templateChoice(),source=own&&FlexOwnTemplates.baseSource(own,preferences.ownTemplates,defaults);
     $('baseNotice').hidden=!own||!FlexOwnTemplates.baseNoteShown(own,preferences.ownTemplates,defaults);
-    $('baseInfo').hidden=!live;
-    if(!live)return;
-    if(own.base.key===undefined)setPlainText('baseName',preferences.ownTemplates.find(other=>other.id===own.base.id).name);else setUiText('baseName',defaults[own.base.key].label);
+    $('baseInfo').hidden=!source;
+    if(!source)return;
+    if(own.base.key===undefined)setPlainText('baseName',source.name);else setUiText('baseName',source.label);
   }
   $('type').addEventListener('change',()=>{loadEditor();parametersChanged();});
   // Each valid edit of the template editor becomes the working copy and rebuilds the email like a details change.
@@ -190,16 +192,23 @@
   // Tells where a saved own template lives: in this browser, or, when storage refused the write (stored is false), only
   // in this page's list until it is closed.
   function showTemplateSaved(stored){setUiText('templateStatus',stored?'Template saved in this browser.':'Template saved for this page only. Browser storage is unavailable, so it works only until the page is closed.');}
+  // Tells when a deleted own template is gone only from this page's list because storage refused the write (stored is
+  // false): it comes back when the page is reopened. A stored deletion shows no status.
+  function showTemplateDeleted(stored){if(!stored)setUiText('templateStatus','Template deleted for this page only. Browser storage is unavailable, so it comes back when the page is reopened.');}
   // Checks a name the user typed for an own template (see FlexOwnTemplates.checkName): an empty or too long one only shows
-  // why in the status element statusId, and a name of another own template (ignoring case) asks whether to replace it.
-  // The own template with id exceptId (when given) is the one being renamed, so its own name is no clash.
+  // why in the status element statusId, and a name of another own template (ignoring case) asks whether to replace it,
+  // naming on a new line the templates based on it (menu order, the renamed one left out) as the ones that will follow the
+  // new text. The own template with id exceptId (when given) is the one being renamed, so its own name is no clash.
   // Returns {name, clash?} to save under, or undefined when nothing is to be saved.
   function checkedTemplateName(input,statusId,exceptId){
     const maxLength=config.ownTemplates.nameMaxLength,checked=FlexOwnTemplates.checkName(input,preferences.ownTemplates,{maxLength,exceptId});
     if(checked.problem==='empty'){setUiText(statusId,'Enter a template name.');return;}
-    if(checked.problem==='tooLong'){setPlainText(statusId,t('The template name can be at most {max} characters long.').replace('{max}',maxLength));return;}
-    // A replacer function keeps "$" in the name literal.
-    if(checked.clash&&!window.confirm(t('An own template named “{name}” already exists. Replace it?').replace('{name}',()=>checked.clash.name)))return;
+    if(checked.problem==='tooLong'){setPlainText(statusId,format(t('The template name can be at most {max} characters long.'),{max:maxLength}));return;}
+    if(checked.clash){
+      const dependents=FlexOwnTemplates.dependents(preferences.ownTemplates,checked.clash.id).filter(other=>other.id!==exceptId);
+      const warning=dependents.length?'\n'+format(t('It is the base template of: {names}. They will follow the new text.'),{names:dependents.map(other=>other.name).join(', ')}):'';
+      if(!window.confirm(format(t('An own template named “{name}” already exists. Replace it?'),{name:checked.clash.name})+warning))return;
+    }
     return checked;
   }
   // Stores template {name, subject, body, base?} as a new own template, or in place of clash (same id) when given,
@@ -231,46 +240,43 @@
     const stored=savePreferences();loadEditor();parametersChanged();
     showTemplateSaved(stored);
   });
-  // Renames the selected own template to the name the user types (prefilled with the current one); its id, text and base
-  // stay. The template is not reloaded, so unsaved edits in the editor and the email stay; only the menu button and the
-  // base line follow.
+  // Renames the selected own template to the name the user types (prefilled with the current one); its id and text stay,
+  // and so does its base unless that is the template it replaces. The template is not reloaded, so unsaved edits in the
+  // editor and the email stay; only the menu button, the base line and the base note follow.
   $('renameOwnTemplate').addEventListener('click',()=>{
     const {own}=templateChoice(),input=window.prompt(t('Template name:'),own.name);
     if(input===null)return;
     const checked=checkedTemplateName(input,'templateStatus',own.id);
     if(!checked)return;
-    // Replacing a clashing template removes it first: templates based on it, the renamed one too, lose their base.
-    const kept=checked.clash?FlexOwnTemplates.remove(preferences.ownTemplates,checked.clash.id):preferences.ownTemplates;
-    preferences.ownTemplates=FlexOwnTemplates.rename(kept,own.id,checked.name);
+    // A replaced template is removed and the templates based on it follow the renamed one (see FlexOwnTemplates.rename).
+    preferences.ownTemplates=FlexOwnTemplates.rename(preferences.ownTemplates,own.id,checked.name,{replace:checked.clash});
     const stored=savePreferences();showOwnTemplates();setPlainText('typeButtonText',checked.name);showBase();
     showTemplateSaved(stored);
   });
   // Deletes the selected own template once the user confirms; the question names it and, when other own templates are
-  // based on it, lists them (menu order) as the ones that lose their link. Replacer functions keep "$" in names literal.
+  // based on it, lists them (menu order) as the ones that lose their link.
   $('deleteOwnTemplate').addEventListener('click',()=>{
     const {own}=templateChoice(),dependents=FlexOwnTemplates.dependents(preferences.ownTemplates,own.id);
-    const question=t('Delete the own template “{name}”?').replace('{name}',()=>own.name);
-    const warning=dependents.length?'\n'+t('It is the base template of: {names}. They keep their text but lose the link to it.').replace('{names}',()=>dependents.map(other=>other.name).join(', ')):'';
+    const question=format(t('Delete the own template “{name}”?'),{name:own.name});
+    const warning=dependents.length?'\n'+format(t('It is the base template of: {names}. They keep their text but lose the link to it.'),{names:dependents.map(other=>other.name).join(', ')}):'';
     if(!window.confirm(question+warning))return;
     preferences.ownTemplates=FlexOwnTemplates.remove(preferences.ownTemplates,own.id);
     const stored=savePreferences();showOwnTemplates();
     // The deleted template's base is selected while it still exists, otherwise the first issue type.
-    const baseKey=own.base&&(own.base.key??FlexOwnTemplates.menuKey(own.base.id));
-    $('type').value=FlexOwnTemplates.baseText(own,preferences.ownTemplates,defaults)?baseKey:typeMenu.firstKey;typeMenu.sync();loadEditor();parametersChanged();
-    setUiText('templateStatus',stored?'Template deleted from this browser.':'Template deleted for this page only. Browser storage is unavailable, so it comes back when the page is reopened.');
+    const baseMenuKey=own.base&&FlexOwnTemplates.baseMenuKey(own.base);
+    $('type').value=FlexOwnTemplates.baseText(own,preferences.ownTemplates,defaults)?baseMenuKey:typeMenu.firstKey;typeMenu.sync();loadEditor();parametersChanged();
+    showTemplateDeleted(stored);
   });
-  // "Use base template text": once the user confirms, the selected own template and its recorded base text take the base's
+  // "Use base template text": at once, with no question, the selected own template and its recorded base text take the base's
   // current text (FlexOwnTemplates.takeBase), stored at once; the editor reloads and the email follows as after an edit,
-  // so manual email edits stay. Cancel changes nothing.
+  // so manual email edits stay.
   function useBaseText(){
     const {own}=templateChoice();
-    // A replacer function keeps "$" in the name literal.
-    if(!window.confirm(t('Replace the text of “{name}” with the current text of its base template?').replace('{name}',()=>own.name)))return;
     preferences.ownTemplates=FlexOwnTemplates.takeBase(preferences.ownTemplates,own.id,defaults);
     const stored=savePreferences();loadEditor();parametersChanged();
     showTemplateSaved(stored);
   }
-  for(const id of ['useBaseText','noticeUseBaseText'])$(id).addEventListener('click',useBaseText);
+  $('useBaseText').addEventListener('click',useBaseText);
   // "Hide" in the base note: stores the base's current text as hidden (FlexOwnTemplates.hideBaseNote), so the note stays
   // away until the base changes again; the editor and the email stay as they are, and no status is shown.
   $('hideBaseNotice').addEventListener('click',()=>{

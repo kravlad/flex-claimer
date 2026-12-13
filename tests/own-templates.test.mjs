@@ -25,6 +25,11 @@ test('menuKey prefixes the id with own:', () => {
   assert.equal(ownTemplates.menuKey('0123456789abcdef'), 'own:0123456789abcdef');
 });
 
+test('baseMenuKey is the built-in key of a built-in base and the own menu key of an own base', () => {
+  assert.equal(ownTemplates.baseMenuKey({key: 'late', subject: 'S', body: 'B'}), 'late');
+  assert.equal(ownTemplates.baseMenuKey({id: firstId, subject: 'S', body: 'B'}), `own:${firstId}`);
+});
+
 test('newId is 16 lowercase hex chars of 8 random bytes from crypto.getRandomValues', () => {
   const bytes = [0x00, 0x0f, 0x10, 0xab, 0xcd, 0xef, 0x7f, 0xff];
   const crypto = {getRandomValues: array => (array.set(bytes), array)};
@@ -256,6 +261,55 @@ test('rename returns a new list where only the template with the id has the new 
   assert.deepEqual(list[0], entry(firstId, 'Late again', {base}));
 });
 
+test('rename with replace removes the replaced template and points its dependents to the renamed one, keeping their base text', () => {
+  const hidden = {subject: 'Hidden', body: 'Hidden body'};
+  const dependent = entry(thirdId, 'Dependent', {base: {id: secondId, subject: 'Old', body: 'Old body', hidden}});
+  const list = [entry(firstId, 'Late again'), entry(secondId, 'Later'), dependent];
+  const result = ownTemplates.rename(list, firstId, 'Later', {replace: list[1]});
+  assert.deepEqual(plain(result), [
+    entry(firstId, 'Later'),
+    entry(thirdId, 'Dependent', {base: {id: firstId, subject: 'Old', body: 'Old body', hidden}}),
+  ]);
+  assert.deepEqual(list[2], dependent);
+  assert.equal(list.length, 3);
+});
+
+test('rename with replace keeps the base of the renamed template when it is not the replaced template', () => {
+  for (const base of [{key: 'late', subject: 'Late', body: 'I was late.'}, {id: thirdId, subject: 'S', body: 'B'}]) {
+    const list = [entry(firstId, 'Late again', {base}), entry(secondId, 'Later'), entry(thirdId, 'Third')];
+    const result = ownTemplates.rename(list, firstId, 'Later', {replace: list[1]});
+    assert.deepEqual(plain(result), [entry(firstId, 'Later', {base}), entry(thirdId, 'Third')]);
+  }
+});
+
+test('rename with replace leaves a renamed template without a base without one', () => {
+  const list = [entry(firstId, 'Late again'), entry(secondId, 'Later', {base: {key: 'late', subject: 'S', body: 'B'}})];
+  assert.deepEqual(plain(ownTemplates.rename(list, firstId, 'Later', {replace: list[1]})), [entry(firstId, 'Later')]);
+});
+
+test('rename with replace gives a template based on the replaced one a copy of the replaced base', () => {
+  const xBase = {key: 'late', subject: 'Late', body: 'I was late.', hidden: {subject: 'H', body: 'HB'}};
+  const list = [
+    entry(firstId, 'Late again', {base: {id: secondId, subject: 'S', body: 'B'}}), entry(secondId, 'Later', {base: xBase}),
+  ];
+  const result = ownTemplates.rename(list, firstId, 'Later', {replace: list[1]});
+  assert.deepEqual(plain(result), [entry(firstId, 'Later', {base: xBase})]);
+  assert.notEqual(result[0].base, list[1].base);
+});
+
+test('rename with replace leaves a template based on the replaced one without a base when the replaced one has none', () => {
+  const list = [entry(firstId, 'Late again', {base: {id: secondId, subject: 'S', body: 'B'}}), entry(secondId, 'Later')];
+  assert.deepEqual(plain(ownTemplates.rename(list, firstId, 'Later', {replace: list[1]})), [entry(firstId, 'Later')]);
+});
+
+test('rename with replace leaves a template based on the replaced one without a base when the replaced base is that template', () => {
+  const list = [
+    entry(firstId, 'Late again', {base: {id: secondId, subject: 'S', body: 'B'}}),
+    entry(secondId, 'Later', {base: {id: firstId, subject: 'S', body: 'B'}}),
+  ];
+  assert.deepEqual(plain(ownTemplates.rename(list, firstId, 'Later', {replace: list[1]})), [entry(firstId, 'Later')]);
+});
+
 test('remove returns a new list without the template, and every template based on it keeps its text but loses its base', () => {
   const ownBase = {id: firstId, subject: 'Subject', body: 'Body'};
   const builtinBase = {key: 'late', subject: 'Late', body: 'I was late.'};
@@ -278,6 +332,21 @@ test('dependents returns the templates based on the own template with the id, in
   ];
   assert.deepEqual(plain(ownTemplates.dependents(list, firstId).map(({name}) => name)), ['Alpha', 'beta']);
   assert.deepEqual(plain(ownTemplates.dependents(list, thirdId)), []);
+});
+
+test('baseSource returns the template the base names as stored, or undefined without a live base', () => {
+  const recorded = {subject: 'Old', body: 'Old body'};
+  const list = [
+    entry(firstId, 'Original'),
+    entry(secondId, 'Copy', {base: {id: firstId, ...recorded}}),
+    entry(thirdId, 'Late copy', {base: {key: 'late', ...recorded}}),
+    entry('1111111111111111', 'Plain'),
+    entry('2222222222222222', 'Gone', {base: {key: 'removed', ...recorded}}),
+    entry('3333333333333333', 'Deleted', {base: {id: 'aaaaaaaaaaaaaaaa', ...recorded}}),
+  ];
+  assert.equal(ownTemplates.baseSource(list[1], list, builtins), list[0]);
+  assert.equal(ownTemplates.baseSource(list[2], list, builtins), builtins.late);
+  for (const template of list.slice(3)) assert.equal(ownTemplates.baseSource(template, list, builtins), undefined);
 });
 
 test('baseText returns the current subject and body of the base, built-in or own, or undefined without a live base', () => {
@@ -317,7 +386,7 @@ test('baseNoteShown is true while the base text differs from the recorded one an
   assert.equal(ownTemplates.baseNoteShown(entry(secondId, 'Plain'), [], builtins), false);
 });
 
-test('takeBase gives the template and its recorded base text the base current text and drops the hidden text', () => {
+test("takeBase gives the template and its recorded base text the base's current text and drops the hidden text", () => {
   const copy = entry(firstId, 'Copy', {subject: 'Mine', body: 'My body', base: {key: 'late', subject: 'Old', body: 'Old body', hidden: {subject: 'H', body: 'H'}}});
   const ownCopy = entry(thirdId, 'Own copy', {base: {id: secondId, subject: 'Old', body: 'Old body'}});
   const list = [copy, entry(secondId, 'Own base', {subject: 'Base subject', body: 'Base body'}), ownCopy];
@@ -339,7 +408,7 @@ test('takeBase returns an unchanged copy of the list when the template has no li
   }
 });
 
-test('hideBaseNote records the base current text as hidden and leaves the template text and recorded base text', () => {
+test("hideBaseNote records the base's current text as hidden and leaves the template text and recorded base text", () => {
   const copy = entry(firstId, 'Copy', {base: {key: 'late', subject: 'Old', body: 'Old body', hidden: {subject: 'H', body: 'H'}}});
   const list = [copy, entry(secondId, 'Other')];
   const result = ownTemplates.hideBaseNote(list, firstId, builtins);

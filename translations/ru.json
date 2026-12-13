@@ -157,13 +157,12 @@
   "Create": "Создать",
   "Cancel": "Отмена",
   "Made from:": "Сделан из шаблона:",
-  "Use base template text": "Взять текст базового",
-  "Replace the text of “{name}” with the current text of its base template?": "Заменить текст «{name}» текущим текстом базового шаблона?",
+  "Use base template text": "Взять текст базового шаблона",
   "Its base template has changed since this template took its text.": "Базовый шаблон изменился с тех пор, как этот шаблон взял его текст.",
   "Hide": "Скрыть",
   "Delete template": "Удалить шаблон",
   "Delete the own template “{name}”?": "Удалить свой шаблон «{name}»?",
   "It is the base template of: {names}. They keep their text but lose the link to it.": "Он базовый для: {names}. Они сохранят свой текст, но потеряют связь с ним.",
-  "Template deleted from this browser.": "Шаблон удалён из этого браузера.",
+  "It is the base template of: {names}. They will follow the new text.": "Он базовый для: {names}. Они будут следовать за новым текстом.",
   "Template deleted for this page only. Browser storage is unavailable, so it comes back when the page is reopened.": "Шаблон удалён только для этой страницы. Браузер не разрешил сохранение, поэтому шаблон вернётся, когда страница откроется снова."
 }
