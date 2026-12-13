@@ -357,3 +357,23 @@ replaces the plan decision that the sender's reload opens their template as `own
 now "Describe the issue in the email before sending it." ("Опиши проблему в письме перед отправкой."), replacing
 the decision to keep the old hint. `FlexTemplateChoice.resolve` takes `linkOwn` and returns `name` and `shared`;
 the link item's key is `FlexOwnTemplates.linkKey`.
+
+## Branch review
+
+- Branch: `feat/own-templates`
+- Primary branch: `main`
+- Fixed point: `6715a8f`
+- Reviewed commit: `5a2c8b7`
+- Fix decision: Fix all confirmed findings
+- Fix commits: `c538c0c`
+
+Spec: #19 with its tickets #20, #21 and #22. Found while verifying the reports and fixed: a share link edit of a stored
+own template outlived Save and "Use base template text" (stale `linkTemplates` entry). The own template actions moved
+to `src/own-template-actions.js`. The deviations approved during the work (the link's id, a link naming a stored own
+template, bases following a replacement, the "Other issue" hint) are now recorded in #19 under "Decisions made during
+implementation". Rejected as erroneous: "template text" as a glossary clash, Save on a link edit as a storage leak,
+the "Rename" button as scope creep, the stale entry after Delete as reachable, and the base of Save as from a link
+edit of a built-in template.
+
+Checks: `node scripts/build.mjs` (no warnings, 166 translations); `node --test tests/own-templates.test.mjs
+tests/share-link.test.mjs tests/template-choice.test.mjs` (154/154); `tests/optional-fields.browser.py` (183/183).
