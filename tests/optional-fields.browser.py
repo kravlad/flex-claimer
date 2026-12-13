@@ -1082,6 +1082,10 @@ class OptionalFieldsTests(unittest.TestCase):
                 # The menu opens upward from the Copy button, so the page is scrolled to put the button at the bottom edge:
                 # the open menu with all its items is about 520px high and fits the viewport from there.
                 self.page.locator('#copyMenu').evaluate('el => el.scrollIntoView({block: "end"})')
+                # The page bounds the menu to the room above the button on its scroll event, which the browser fires on the
+                # next frame; until then the menu keeps the bound of the old scroll position. Measuring waits for two frames,
+                # so every item is measured after the menu has its final height.
+                self.page.evaluate('() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
                 boxes = [self.page.locator(f'#{item}').bounding_box()
                          for item in ['copy', 'copyShareLink', 'copyShortShareLink', 'copyMore', 'copyOneLine', 'copyJson',
                                      'copyAgentLink', 'copyShortAgentLink', 'copyTextLink', 'copyShortTextLink']]
