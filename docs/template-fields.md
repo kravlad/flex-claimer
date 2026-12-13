@@ -53,7 +53,11 @@ changed since ("Hide" dismisses it until the base changes again). "Rename" and
 "Delete template" act on the selected own template; own templates made from a
 deleted one keep their text and lose the link to it. When the name you save,
 create or rename an own template under belongs to another own template and you
-replace that one, the own templates made from it follow the new text. "Discard
+replace that one, the own templates made from it follow the new text. A share
+link made from an own template carries its text and name, but not its base: the
+recipient sees it under that name at the end of "My templates" for that page
+only, and "Save as a separate template" offers the name to keep it as their own.
+"Discard
 edits" puts the editor back to the active template, which for a built-in
 template is the current repository version. Values are kept while
 switching or editing templates in the current page; custom input values are not

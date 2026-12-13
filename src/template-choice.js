@@ -25,11 +25,12 @@
   // template of the key and builtin the built-in one (each undefined otherwise). template is the text the editor
   // starts from: the share link's template of the key, else the own template, else the built-in one. base is the
   // text a template saved from this choice is based on: an own template's stored text under its id, else the
-  // built-in type's shipped text under its key, also when a share link changed it.
+  // built-in type's shipped text under its key, also when a share link changed it. A key that only a share link
+  // template stands for (an own template of the sender, which carries no base) has neither, and no base.
   function resolve(key, {linkTemplates, ownTemplates, builtins}) {
     const own = ownTemplates.find(template => root.FlexOwnTemplates.menuKey(template.id) === key);
     const builtin = own ? undefined : builtins[key], source = linkTemplates[key] || own || builtin;
-    const base = own ? {id: own.id, subject: own.subject, body: own.body} : {key, subject: builtin.subject, body: builtin.body};
+    const base = own ? {id: own.id, subject: own.subject, body: own.body} : builtin && {key, subject: builtin.subject, body: builtin.body};
     return {template: text(source.subject, source.body), own, builtin, base};
   }
 

@@ -98,15 +98,19 @@
   // and may also keep the valid entries of a part and add a problem for each entry it drops. The label names a
   // part that could not be restored (an English text the page translates, see texts.parts).
   const stateParts = {
-    // A built-in template travels as its key and fingerprint; a custom one carries its sources.
-    // Whether the key exists or the sources are valid templates is left to the page.
+    // A built-in template travels as its key and fingerprint; a custom one carries its sources, and an own template
+    // also its name (opened trimmed). A name that is not a string, is empty after trimming, or comes with a built-in
+    // marker is damaged, so the part is not restored. Whether the key exists or the sources are valid templates is
+    // left to the page; the length of a name is not checked, the name rules apply when it is saved.
     template: {
       label: 'template',
       check(value) {
         if (!isObject(value) || !isString(value.key) || !value.key) return undefined;
-        if (isString(value.builtin) && /^[0-9a-f]{8}$/.test(value.builtin)) return {key: value.key, builtin: value.builtin};
-        if (isString(value.subject) && isString(value.body)) return {key: value.key, subject: value.subject, body: value.body};
-        return undefined;
+        const named = Object.hasOwn(value, 'name');
+        if (named && !(isString(value.name) && value.name.trim())) return undefined;
+        if (isString(value.builtin) && /^[0-9a-f]{8}$/.test(value.builtin)) return named ? undefined : {key: value.key, builtin: value.builtin};
+        if (!isString(value.subject) || !isString(value.body)) return undefined;
+        return {key: value.key, ...named && {name: value.name.trim()}, subject: value.subject, body: value.body};
       },
     },
     // Field values by key; each entry is checked on its own so one bad value drops only itself.
@@ -166,7 +170,7 @@
     },
     notes: {
       templateUpdated: 'The template was updated after this link was made. The email may differ from what the sender saw.',
-      typeRemoved: 'The issue type from this link no longer exists. Its template opened as Custom.',
+      typeRemoved: 'The issue type from this link no longer exists. Its template opened as “Other issue”.',
     },
     parts: Object.fromEntries(Object.entries(stateParts).map(([part, {label}]) => [part, label])),
     field: 'field “{key}”',
@@ -212,8 +216,13 @@
   // something ('templateUpdated': the built-in text changed since the link was made; 'typeRemoved': the text
   // of a type that no longer exists opened as the custom type). Text that fails the check, or a built-in marker
   // of a type that no longer exists, is not restored: the result holds a template problem, and the key only
-  // when the type exists.
+  // when the type exists. A named template (an own template of the sender) stands for no issue type, whatever its
+  // key: it opens as {name, template} without a key or note, and text that fails the check as a problem alone.
   function openTemplate(template, builtins) {
+    if (template.name !== undefined) {
+      if (root.FlexTemplating.check(template.subject, template.body)) return {problem: {part: 'template'}};
+      return {name: template.name, template: {subject: template.subject, body: template.body}};
+    }
     const known = Object.hasOwn(builtins, template.key);
     if (template.builtin ? !known : root.FlexTemplating.check(template.subject, template.body)) {
       return known ? {key: template.key, problem: {part: 'template'}} : {problem: {part: 'template'}};
@@ -260,7 +269,7 @@
 
   // What the machine view needs from a decoded link ({state, problems} as decode returns it), worked out from the link
   // and the templates alone, as the form would open it: the template as openTemplate chooses it (a link without one
-  // keeps firstKey, the first type, with its built-in template), and the template's
+  // keeps firstKey, the first type, with its built-in template; a named template opens its text, its name aside), and the template's
   // defaults for the fields the link does not carry. builtins are the built-in templates by key, emailText is the
   // text FlexTemplating.email adds around a template, name is the saved name. The email is regenerated with the name
   // as the stored email carries it (the placeholder, or none), so the sender's and the reader's names never count as a

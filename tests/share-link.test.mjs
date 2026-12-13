@@ -92,6 +92,7 @@ test('a built-in template reference survives a compressed share link', async () 
 
 const parts = [
   ['a custom template with its own subject and body', {template: {key: 'custom', subject: 'Late {{date}}', body: 'Hi, {{name}}'}}],
+  ['an own template with its name, subject and body', {template: {key: 'custom', name: 'Мой шаблон 🚚', subject: 'Late {{date}}', body: 'Hi'}}],
   ['fields with standard and custom keys', {fields: {date: '2026-10-01', start: '09:00', end: '', station: 'DXX1', details: 'Gate 3', route_id: 'R7'}}],
   ['manual edits of the subject and body', {edits: {subject: 'Late today', body: 'Sorry, {{name}}'}}],
   ['recipients', {recipients: {support: true, jeff: false, custom: true, address: 'lead@example.com'}}],
@@ -214,6 +215,20 @@ test('an invalid template is dropped with a template problem while the other par
   }
 });
 
+test('a template name with surrounding whitespace opens trimmed', async () => {
+  const template = {key: 'custom', name: '  Gate code  ', subject: 'Late', body: 'Hi'};
+  assert.deepEqual(await decodeWith('template', template), {state: {...validState, template: {...template, name: 'Gate code'}}, problems: []});
+});
+
+test('a template with a damaged name is dropped with a template problem while the other parts open', async () => {
+  const text = {key: 'custom', subject: 'Late', body: 'Hi'};
+  const damaged = [{...text, name: ''}, {...text, name: '   '}, {...text, name: 7}, {...text, name: null}, {...text, name: ['Gate']},
+    {key: 'late', builtin: '0f0c6cdd', name: 'Gate code'}];
+  for (const template of damaged) {
+    assert.deepEqual(await decodeWith('template', template), {state: without('template'), problems: [{part: 'template'}]}, JSON.stringify(template));
+  }
+});
+
 test('invalid manual edits are dropped with an edits problem while the other parts open', async () => {
   for (const edits of [null, 'Late', [], {subject: 'Late'}, {body: 'Hi'}, {subject: 1, body: 'Hi'}, {subject: 'Late', body: null}]) {
     assert.deepEqual(await decodeWith('edits', edits), {state: without('edits'), problems: [{part: 'edits'}]}, JSON.stringify(edits));
@@ -325,6 +340,18 @@ test('openTemplate reports invalid template text as a template problem and still
     {key: 'late', problem: {part: 'template'}});
 });
 
+test('openTemplate opens a named template as its text under its name, for no issue type, whatever its key', () => {
+  for (const key of ['custom', 'late', 'removedType']) {
+    assert.deepEqual(plain(shareLink.openTemplate({key, name: 'Gate code', subject: 'Gate {{station}}', body: 'Text'}, builtins)),
+      {name: 'Gate code', template: {subject: 'Gate {{station}}', body: 'Text'}}, key);
+  }
+});
+
+test('openTemplate reports a named template whose text fails the check as a template problem without a key', () => {
+  assert.deepEqual(plain(shareLink.openTemplate({key: 'custom', name: 'Gate code', subject: 'Broken {{#if station}}', body: 'Body'}, builtins)),
+    {problem: {part: 'template'}});
+});
+
 test('openTemplate reports invalid text or a built-in marker of a type that no longer exists as a template problem without a key', () => {
   assert.deepEqual(plain(shareLink.openTemplate({key: 'removedType', subject: 'Broken {{#if station}}', body: 'Body'}, builtins)),
     {problem: {part: 'template'}});
@@ -340,7 +367,7 @@ test('texts holds the English notices for unreadable links and template notes, t
     },
     notes: {
       templateUpdated: 'The template was updated after this link was made. The email may differ from what the sender saw.',
-      typeRemoved: 'The issue type from this link no longer exists. Its template opened as Custom.',
+      typeRemoved: 'The issue type from this link no longer exists. Its template opened as “Other issue”.',
     },
     parts: {template: 'template', fields: 'field values', edits: 'manual edits', recipients: 'recipients', email: 'generated email'},
     field: 'field “{key}”',
@@ -396,9 +423,9 @@ test('machineOutput warns when the stored email differs from the current templat
 test('machineOutput adds the text of each note after the parts not restored and before the missing fields, and keeps the email complete', () => {
   const output = plain(shareLink.machineOutput({email: storedEmail, name: 'Ann', problems: [{part: 'edits'}], notes: ['typeRemoved']}));
   assert.equal(output.complete, true);
-  assert.deepEqual(output.problems, ['Some parts of this link could not be restored: manual edits', 'The issue type from this link no longer exists. Its template opened as Custom.']);
+  assert.deepEqual(output.problems, ['Some parts of this link could not be restored: manual edits', 'The issue type from this link no longer exists. Its template opened as “Other issue”.']);
   const missing = plain(shareLink.machineOutput({email: storedEmail, name: 'Ann', missing: ['date'], notes: ['typeRemoved']}));
-  assert.deepEqual(missing.problems, ['The issue type from this link no longer exists. Its template opened as Custom.', 'Required field “date” is empty.']);
+  assert.deepEqual(missing.problems, ['The issue type from this link no longer exists. Its template opened as “Other issue”.', 'Required field “date” is empty.']);
 });
 
 test('machineOutput of a link that could not be read is an empty incomplete email with the reading error first', () => {
@@ -519,6 +546,13 @@ test('machineInput opens template text carried by the link, ignoring the built-i
   const email = {to: [], subject: 'Mine January 2, 2026', body: 'Own\n\nThanks,'};
   const decoded = {state: {template, fields: {date: '2026-01-02'}, email}, problems: []};
   assert.equal(shareLink.machineInput(decoded, inputOptions()).mismatch, false);
+});
+
+test('machineInput opens the text of a named template carried by the link, without a note', () => {
+  const template = {key: 'custom', name: 'Gate code', subject: 'Mine {{date}}', body: 'Own'};
+  const email = {to: [], subject: 'Mine January 2, 2026', body: 'Own\n\nThanks,'};
+  const decoded = {state: {template, fields: {date: '2026-01-02'}, email}, problems: []};
+  assert.deepEqual(plain(shareLink.machineInput(decoded, inputOptions())), {name: 'Ann', email, problems: [], missing: [], mismatch: false});
 });
 
 test('machineInput without a template in the link uses the built-in template of the first type', () => {

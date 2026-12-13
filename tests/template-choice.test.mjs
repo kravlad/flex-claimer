@@ -79,3 +79,10 @@ test('resolve for a built-in key bases a save on the shipped text under the key 
   const choice = templateChoice.resolve('late', {linkTemplates, ownTemplates, builtins});
   assert.deepEqual(plain(choice.base), {key: 'late', subject: 'Late {{date}}', body: 'I was late.'});
 });
+
+test('resolve for a key that only a share link template stands for gives the link text, no own or built-in template and no base', () => {
+  const linkTemplates = {'own:link': {subject: 'Gate {{station}}', body: 'Shared text.'}};
+  const choice = templateChoice.resolve('own:link', {linkTemplates, ownTemplates, builtins});
+  assert.deepEqual(plain(choice), {template: {subject: 'Gate {{station}}', body: 'Shared text.'}});
+  for (const part of ['own', 'builtin', 'base']) assert.equal(choice[part], undefined, part);
+});

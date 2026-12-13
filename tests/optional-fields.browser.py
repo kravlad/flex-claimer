@@ -46,6 +46,7 @@ class OptionalFieldsTests(unittest.TestCase):
         };''')
         self.page.goto(URL)
         self.choose('custom')
+        self.open_editor()
         self.page.locator('#date').fill('2026-10-01')
 
     def tearDown(self):
@@ -79,8 +80,13 @@ class OptionalFieldsTests(unittest.TestCase):
                     marker = ('· обязательно' if field in required else '· необязательно') if lang == 'ru' else ('· required' if field in required else '· optional')
                     self.assertEqual(self.page.locator(f'#{field}Requirement').inner_text(), marker)
 
+    def open_editor(self, page=None):
+        """Opens the template editor of the page (the test's own by default); selecting a type never opens it."""
+        (page or self.page).locator('#templateEditor').evaluate('el => { el.open = true; }')
+
     def apply_template(self, subject, body):
         self.choose('custom')
+        self.open_editor()
         self.page.locator('#templateSubject').fill(subject)
         self.page.locator('#templateBody').fill(body)
         self.assertEqual(self.page.locator('#templateSubject').input_value(), subject)
@@ -757,9 +763,11 @@ class OptionalFieldsTests(unittest.TestCase):
                          (builtin['subject'], builtin['body']))
 
     def seed_own_templates(self, *templates):
-        """Stores the given own templates in the test's own page and reloads it; the issue type is the first built-in one."""
+        """Stores the given own templates in the test's own page and reloads it with the template editor open; the issue
+        type is the one the share link in the address holds."""
         self.page.evaluate('([key, value]) => localStorage.setItem(key, value)', [STORAGE_KEY, json.dumps({'ownTemplates': list(templates)})])
         self.page.reload()
+        self.open_editor()
 
     def own_template(self, number, name, subject='Own subject', body='Own body'):
         """A stored own template with an id made from number."""
@@ -794,7 +802,7 @@ class OptionalFieldsTests(unittest.TestCase):
         self.assertTrue(self.page.locator('#body').input_value().startswith('Block'))
         self.assertEqual(self.page.locator('#typeHint').inner_text(), '')
         decoded = self.address_link(self.page, lambda decoded: decoded['state'].get('template', {}).get('key') == 'custom')
-        self.assertEqual(decoded['state']['template'], {'key': 'custom', 'subject': subject, 'body': body})
+        self.assertEqual(decoded['state']['template'], {'key': 'custom', 'name': 'Late arrival', 'subject': subject, 'body': body})
 
     def test_save_as_a_separate_template_is_disabled_while_the_template_fails_the_check(self):
         save_as = self.page.locator('#saveAsTemplate')
@@ -903,6 +911,7 @@ class OptionalFieldsTests(unittest.TestCase):
     def test_without_browser_storage_saved_own_templates_work_for_this_page_only(self):
         self.page.add_init_script("Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };")
         self.page.reload()
+        self.open_editor()
         page_only = 'Template saved for this page only. Browser storage is unavailable, so it works only until the page is closed.'
         self.answer_dialogs('Late arrival')
         self.page.locator('#templateBody').fill('Hello from {{station}}.')
@@ -1344,10 +1353,112 @@ class OptionalFieldsTests(unittest.TestCase):
         self.open_link(self.page, self.make_link({'template': {'key': 'custom', 'subject': 'Link subject', 'body': 'Link body'}}))
         expect(self.page.locator('#templateSubject')).to_have_value('Link subject')
         self.answer_dialogs('From the link')
+        self.open_editor()
         self.page.locator('#saveAsTemplate').click()
         [made] = self.stored_own_templates()
         self.assertEqual(made, {'id': made['id'], 'name': 'From the link', 'subject': 'Link subject', 'body': 'Link body',
                                 'base': {'key': 'custom', 'subject': builtin['subject'], 'body': builtin['body']}})
+
+    def named_link(self, name='Gate code', subject='Gate {{station}}', body='Shared body {{date}}'):
+        """A share link that carries an own template of the sender under name."""
+        return self.make_link({'template': {'key': 'custom', 'name': name, 'subject': subject, 'body': body}})
+
+    def test_a_share_link_of_an_own_template_carries_its_name_and_working_text_and_no_base(self):
+        builtin = self.page.evaluate('FLEX_CLAIMER_DATA.templates.custom')
+        base = {'key': 'custom', 'subject': builtin['subject'], 'body': builtin['body']}
+        self.seed_own_templates({**self.own_template(1, 'Late arrival', 'Late {{station}}', 'Stored body'), 'base': base})
+        self.choose(f'own:{1:016x}')
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        self.page.locator('#templateBody').fill('Edited body')
+        expected = {'key': 'custom', 'name': 'Late arrival', 'subject': 'Late {{station}}', 'body': 'Edited body'}
+        decoded = self.address_link(self.page, lambda decoded: decoded['state'].get('template') == expected)
+        self.assertEqual(decoded['state']['template'], expected)
+
+        fresh = self.new_page()
+        fresh.goto(self.page.evaluate('location.href'))
+        expect(fresh.locator('#typeButtonText')).to_have_text('Late arrival')
+        self.assertEqual(fresh.locator('#type').input_value(), 'own:link')
+        self.assertEqual(fresh.locator('#templateBody').input_value(), 'Edited body')
+
+    def test_a_link_with_an_own_template_opens_under_its_name_at_the_end_of_my_templates_without_changing_storage(self):
+        page = self.new_page({'ownTemplates': [self.own_template(1, 'Zulu'), self.own_template(2, 'alpha')]})
+        before = self.storage(page)
+        self.open_link(page, self.named_link())
+        expect(page.locator('#typeButtonText')).to_have_text('Gate code')
+        self.assertEqual(page.locator('#type').input_value(), 'own:link')
+        self.assertEqual(page.locator('#typeHint').inner_text(), '')
+        self.assertEqual((page.locator('#templateSubject').input_value(), page.locator('#templateBody').input_value()),
+                         ('Gate {{station}}', 'Shared body {{date}}'))
+        self.assertTrue(page.locator('#body').input_value().startswith('Shared body'))
+        for hidden in ['saveOwnTemplate', 'renameOwnTemplate', 'deleteOwnTemplate', 'baseInfo', 'baseNotice']:
+            self.assertFalse(page.locator(f'#{hidden}').is_visible(), hidden)
+        self.assertFalse(page.locator('#linkNotice').is_visible())
+        page.locator('#typeButton').click()
+        own_group = page.locator('#typeMenuList > li > .menu-group').last.locator('xpath=following-sibling::ul')
+        self.assertEqual([label.strip() for label in own_group.locator('.menu-item').all_text_contents()],
+                         ['alpha', 'Zulu', 'Gate code'])
+        page.keyboard.press('Escape')
+        page.locator('#language').select_option('ru')
+        self.assertEqual(page.locator('#typeButtonText').inner_text(), 'Gate code')
+        self.assertEqual(json.loads(self.storage(page)[STORAGE_KEY])['ownTemplates'], json.loads(before[STORAGE_KEY])['ownTemplates'])
+
+    def test_a_shared_own_template_comes_back_after_switching_type_and_its_edits_can_be_discarded(self):
+        self.open_link(self.page, self.named_link())
+        expect(self.page.locator('#typeButtonText')).to_have_text('Gate code')
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        self.page.locator('#templateBody').fill('Changed')
+        self.page.locator('#discardTemplateEdits').click()
+        self.assertEqual(self.editor_text(), ('Gate {{station}}', 'Shared body {{date}}'))
+        self.choose('custom')
+        self.choose('own:link')
+        self.assertEqual(self.editor_text(), ('Gate {{station}}', 'Shared body {{date}}'))
+        self.assertEqual(self.page.locator('#typeButtonText').inner_text(), 'Gate code')
+
+    def test_save_as_on_a_shared_own_template_is_prefilled_with_its_name_stores_it_without_a_base_and_drops_the_link_item(self):
+        self.open_link(self.page, self.named_link())
+        expect(self.page.locator('#typeButtonText')).to_have_text('Gate code')
+        prompts = []
+
+        def answer(dialog):
+            prompts.append((dialog.type, dialog.default_value))
+            dialog.accept(dialog.default_value)
+        self.page.remove_listener('dialog', accept_dialog)
+        self.page.on('dialog', answer)
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        self.page.locator('#saveAsTemplate').click()
+        self.assertEqual(prompts, [('prompt', 'Gate code')])
+        [made] = self.stored_own_templates()
+        self.assertEqual(made, {'id': made['id'], 'name': 'Gate code', 'subject': 'Gate {{station}}', 'body': 'Shared body {{date}}'})
+        self.assertEqual(self.page.locator('#type').input_value(), f"own:{made['id']}")
+        self.assertEqual(self.own_menu_names(), ['Gate code'])
+        self.assertEqual(self.page.locator('[data-key="own:link"]').count(), 0)
+
+    def test_save_as_on_a_built_in_template_offers_an_empty_name(self):
+        prompts = []
+
+        def answer(dialog):
+            prompts.append(dialog.default_value)
+            dialog.dismiss()
+        self.page.remove_listener('dialog', accept_dialog)
+        self.page.on('dialog', answer)
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        self.page.locator('#saveAsTemplate').click()
+        self.assertEqual(prompts, [''])
+
+    def test_new_template_preselects_blank_while_a_shared_own_template_is_selected(self):
+        self.open_link(self.page, self.named_link())
+        expect(self.page.locator('#typeButtonText')).to_have_text('Gate code')
+        self.open_new_template()
+        base = self.page.locator('#newTemplateBase')
+        self.assertEqual(base.evaluate('el => el.selectedIndex'), 0)
+        self.assertEqual(base.locator('option:checked').inner_text(), 'Blank')
+
+    def test_a_link_with_a_damaged_template_name_names_the_template_as_not_restored_and_stores_nothing(self):
+        page = self.new_page()
+        self.open_link(page, self.make_link({'template': {'key': 'custom', 'name': '  ', 'subject': 'Gate', 'body': 'Body'}}))
+        expect(page.locator('#linkNotice')).to_have_text('Some parts of this link could not be restored: template')
+        self.assertEqual(page.locator('[data-key="own:link"]').count(), 0)
+        self.assertNotIn(STORAGE_KEY, self.storage(page))
 
     def test_hidden_values_are_preserved_but_excluded_from_the_email(self):
         self.apply_template('{{name}} {{station}}', '{{block}}\n{{details}}')
@@ -2457,6 +2568,7 @@ class OptionalFieldsTests(unittest.TestCase):
         self.assertEqual(page.locator('#type').input_value(), 'custom')
         self.assertEqual(page.locator('#templateBody').input_value(), builtin['body'])
         self.assertFalse(page.locator('#linkNotice').is_visible())
+        self.open_editor(page)
         page.locator('#templateSubject').fill('Applied subject')
         page.locator('#templateBody').fill('Applied body')
         self.assertEqual(page.locator('#subject').input_value(), 'Applied subject')
@@ -2517,12 +2629,29 @@ class OptionalFieldsTests(unittest.TestCase):
         decoded = self.address_link(page, lambda decoded: 'edits' in decoded['state'])
         self.assertEqual(decoded['state']['edits']['body'], 'Manual draft')
 
+    def test_the_custom_type_is_labelled_other_issue_in_both_languages_and_selecting_it_does_not_open_the_editor(self):
+        page = self.new_page()
+        self.open_link(page, URL)
+        page.locator('#typeButton').click()
+        leaf = page.locator('[data-key="custom"]')
+        self.assertEqual(leaf.inner_text().strip(), 'Other issue')
+        leaf.focus()
+        leaf.press('Enter')
+        self.assertEqual(page.locator('#type').input_value(), 'custom')
+        self.assertEqual(page.locator('#typeButtonText').inner_text(), 'Other issue')
+        self.assertFalse(page.locator('#templateEditor').evaluate('el => el.open'))
+        page.locator('#language').select_option('ru')
+        self.assertEqual(page.locator('#typeButtonText').inner_text(), 'Другая проблема')
+        self.open_link(page, self.make_link({'template': {'key': 'removedType', 'subject': 'Old', 'body': 'Old body'}}))
+        expect(page.locator('#linkNotice')).to_have_text('Типа обращения из этой ссылки больше нет. Его шаблон открыт как «Другая проблема».')
+        self.assertFalse(page.locator('#templateEditor').evaluate('el => el.open'))
+
     def test_a_template_of_an_unknown_issue_type_opens_as_custom_and_its_marker_is_not_restored(self):
         page = self.new_page()
         self.open_link(page, URL)
         first = page.locator('#type').input_value()
         self.open_link(page, self.make_link({'template': {'key': 'removedType', 'subject': 'Old {{station}}', 'body': 'Old body'}}))
-        expect(page.locator('#linkNotice')).to_have_text('The issue type from this link no longer exists. Its template opened as Custom.')
+        expect(page.locator('#linkNotice')).to_have_text('The issue type from this link no longer exists. Its template opened as “Other issue”.')
         self.assertEqual(page.locator('#type').input_value(), 'custom')
         self.assertEqual(page.locator('#templateSubject').input_value(), 'Old {{station}}')
         self.assertEqual(page.locator('#templateBody').input_value(), 'Old body')
@@ -2697,7 +2826,7 @@ class OptionalFieldsTests(unittest.TestCase):
             'email': {'to': ['friend@example.com'], 'subject': 'Old Main', 'body': 'Old body'},
         })
         output = json.loads(self.machine_view(self.new_page(), self.agent_link(link)))
-        self.assertIn('The issue type from this link no longer exists. Its template opened as Custom.', output['problems'])
+        self.assertIn('The issue type from this link no longer exists. Its template opened as “Other issue”.', output['problems'])
 
     def test_an_agent_link_does_not_count_a_required_name_as_empty_without_a_saved_name(self):
         self.apply_template('Late block', 'Hello.\n\n{{req:name}}')

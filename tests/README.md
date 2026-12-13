@@ -15,7 +15,9 @@ station, details and sign-off), the leftover template variable tests
 (`ui-strings.test.mjs`: the texts found by parsing the page's HTML and scripts, so comments, strings and character references are handled correctly), and the share link module tests
 (`share-link.test.mjs`: fingerprints, name placeholders (whole words only),
 compressed and uncompressed encoding, versions, damaged and partially valid links
-(a name field is dropped silently), how an opened template is applied, the
+(a name field is dropped silently), an own template's name (kept trimmed; a damaged
+name drops the template), how an opened template is applied (a named template
+opens for no issue type), the
 notice texts, and the machine view of a link: what it reads from a link and the
 templates (template choice, field defaults, missing fields, the mismatch warning and
 the removed type note), `complete` and `problems`, and its
@@ -31,7 +33,8 @@ it names, its current text, the base note with its hidden text, and taking the b
 text again), and the template choice module tests
 (`template-choice.test.mjs`: the template text, trimming and comparing it, and what a
 type menu key stands for: the share link's, the own or the built-in template and the
-base a template saved from it gets), without installing npm dependencies.
+base a template saved from it gets, none for a share link's own template), without
+installing npm dependencies.
 
 Browser checks use Python 3 and Playwright. Install Playwright in a virtual
 environment (`python -m pip install playwright`) and provide Chromium: the runner
@@ -59,9 +62,13 @@ drafts, time field layout, and the Russian mobile form. It also checks share
 links: copying the link (including the manual fallback), the draft kept in the
 address bar without new history entries and restored on reload, opening a link
 in a fresh or a saved browser without changing its storage, the sender's name in
-field values, built-in template markers, damaged links (an unreadable link stays in
+field values, built-in template markers, links with an own template (its name and
+text without a base, opened under its name at the end of "My templates" without
+changing storage, "Save as a separate template" prefilled with its name, damaged
+names), damaged links (an unreadable link stays in
 the address until the first edit), links pasted into an open tab, unknown issue
-types, and links without compression support. The machine view
+types (opened as "Other issue", which no longer opens the editor), and links without
+compression support. The machine view
 (`?view=json` and `?view=text`) is checked for the stored email with and without a
 saved name and problems, empty required fields (a required name without a saved name
 is not empty), missing recipients, damaged or missing links, a changed template, a removed issue type, an

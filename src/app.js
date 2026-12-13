@@ -93,11 +93,23 @@
   }
   // Templates opened from a share link, by issue type: they apply to this page only and are never saved.
   const linkTemplates = {};
+  // The type menu key of an own template of the sender opened from a share link (its text is linkTemplates[LINK_KEY]),
+  // and its name; linkName is undefined while the page has none. 'own:' with no id never names a stored own template.
+  const LINK_KEY='own:link';
+  let linkName;
   // What the type menu's selected key stands for (see FlexTemplateChoice.resolve): its template is the active template the
   // editor starts from, own the selected own template (undefined while a built-in issue type is selected).
   function templateChoice(){return FlexTemplateChoice.resolve($('type').value,{linkTemplates,ownTemplates:preferences.ownTemplates,builtins:defaults});}
-  // Fills the "My templates" group with the own templates sorted by name; names show as typed, untranslated.
-  function showOwnTemplates(){typeMenu.setItems('own',FlexOwnTemplates.sorted(preferences.ownTemplates).map(own=>({key:FlexOwnTemplates.menuKey(own.id),label:own.name})));}
+  // Fills the "My templates" group with the own templates sorted by name, then the own template of a share link while
+  // the page has one; names show as typed, untranslated.
+  function showOwnTemplates(){
+    const items=FlexOwnTemplates.sorted(preferences.ownTemplates).map(own=>({key:FlexOwnTemplates.menuKey(own.id),label:own.name}));
+    if(linkName!==undefined)items.push({key:LINK_KEY,label:linkName});
+    typeMenu.setItems('own',items);
+  }
+  // The name of the selected template when it is not a built-in one: the selected own template's, or the name of a share
+  // link's own template; undefined for a built-in template.
+  function templateName({own,builtin}){return own?own.name:builtin?undefined:linkName;}
   // The editor's working copy of the active template: the email and the share link are built from it. Loading the
   // editor resets it to the active template; each valid edit replaces it for this email only, nothing is stored.
   let workingTemplate;
@@ -153,15 +165,16 @@
   function fieldChanged(event){editedFields.add(event.target.dataset.fieldKey||event.target.id);event.target.setCustomValidity('');parametersChanged();}
   // Enables or disables both save buttons: a template that fails the check cannot be saved either way.
   function setSaveEnabled(enabled){for(const id of ['saveOwnTemplate','saveAsTemplate'])$(id).disabled=!enabled;}
-  // Loads the active template into the editor and the working copy and rebuilds the fields; shows the own template's name or
-  // the type's hint, hides Save, Rename and Delete for built-in templates and clears the status.
+  // Loads the active template into the editor and the working copy and rebuilds the fields; shows the own template's (or a
+  // share link's own template's) name or the type's label and hint, hides Save, Rename and Delete unless a stored own
+  // template is selected and clears the status.
   function loadEditor(){
-    const {template:t,own,builtin}=templateChoice();$('templateSubject').value=t.subject;$('templateBody').value=t.body;
+    const choice=templateChoice(),{template:t,own,builtin}=choice,name=templateName(choice);
+    $('templateSubject').value=t.subject;$('templateBody').value=t.body;
     workingTemplate=FlexTemplateChoice.text(t.subject,t.body);updateFields(t);
-    // An own template shows its name as typed and has no issue-type hint.
-    if(own)setPlainText('typeButtonText',own.name);else setUiText('typeButtonText',builtin.label);
-    setUiText('typeHint',own?'':builtin.hint);setUiText('templateStatus','');setSaveEnabled(true);for(const id of ['saveOwnTemplate','renameOwnTemplate','deleteOwnTemplate'])$(id).hidden=!own;
-    if($('type').value==='custom')$('templateEditor').open=true;
+    // A named template shows its name as typed and has no issue-type hint.
+    if(name!==undefined)setPlainText('typeButtonText',name);else setUiText('typeButtonText',builtin.label);
+    setUiText('typeHint',builtin?builtin.hint:'');setUiText('templateStatus','');setSaveEnabled(true);for(const id of ['saveOwnTemplate','renameOwnTemplate','deleteOwnTemplate'])$(id).hidden=!own;
     showBase();
   }
   // Shows, for the selected own template with a live base (FlexOwnTemplates.baseSource), the editor's "Made from" line with
@@ -221,16 +234,19 @@
   }
   // Saves the working copy (trimmed) as a new own template under a name the user types, stores it and selects it; the
   // email follows as after an edit, so manual email edits stay. Made from a built-in template or a share link's edit
-  // of one, it is based on that type's shipped text; made from an own template, on that template's stored text. An empty
+  // of one, it is based on that type's shipped text; made from an own template, on that template's stored text. Made from a
+  // share link's own template, the name is prefilled with its name, the template has no base, and the link's item leaves
+  // the menu once it is saved. An empty
   // or too long name only shows why in #templateStatus; a name of another own template (ignoring case) replaces it in
   // place (same id) once the user confirms, and Cancel saves nothing.
   $('saveAsTemplate').addEventListener('click',()=>{
-    const input=window.prompt(t('Template name:'));
+    const choice=templateChoice(),shared=!choice.own&&!choice.builtin;
+    const input=window.prompt(t('Template name:'),shared?linkName:'');
     if(input===null)return;
     const checked=checkedTemplateName(input,'templateStatus');
     if(!checked)return;
-    const {base}=templateChoice();
-    storeOwnTemplate({name:checked.name,...FlexTemplateChoice.trimmed(workingTemplate),base},checked.clash);
+    if(shared){linkName=undefined;delete linkTemplates[LINK_KEY];}
+    storeOwnTemplate({name:checked.name,...FlexTemplateChoice.trimmed(workingTemplate),base:choice.base},checked.clash);
   });
   // Overwrites the selected own template's subject and body with the working copy (trimmed), keeping its name, id and
   // base, stores it and reloads the editor from the stored text; the email follows as after an edit. No prompt.
@@ -293,8 +309,9 @@
     return [new Option(t('Blank'),''),...builtins,...own.length?[group(t('My templates'),own)]:[]];
   }
   // Opens the New template dialog ("New template…" in the type menu) with an empty name, no status and the base choices
-  // built for the current language and own templates, the current template (the menu's selected key) preselected.
-  function openNewTemplate(){$('newTemplateName').value='';setUiText('newTemplateStatus','');$('newTemplateBase').replaceChildren(...baseOptions());$('newTemplateBase').value=$('type').value;$('newTemplateDialog').showModal();}
+  // built for the current language and own templates, the current template (the menu's selected key) preselected; a share
+  // link's own template is no base choice (it is not stored and carries no base), so Blank is preselected for it.
+  function openNewTemplate(){$('newTemplateName').value='';setUiText('newTemplateStatus','');$('newTemplateBase').replaceChildren(...baseOptions());$('newTemplateBase').value=$('type').value===LINK_KEY?'':$('type').value;$('newTemplateDialog').showModal();}
   $('newTemplateCancel').addEventListener('click',()=>$('newTemplateDialog').close());
   // Create in the New template dialog: under the name rules of checkedTemplateName (problems shown in the dialog, which
   // stays open, as it does when a replacement is declined) it stores the own template made from the chosen base, selects it
@@ -363,12 +380,13 @@
     setUiText('actionStatus','Your mail app was requested to open. If no draft appeared, use Copy text.');
   });
   // The state a share link carries (see share-link.js). The working template of a built-in type travels as a
-  // fingerprint while it equals the built-in text and as its text otherwise; with an own template selected it travels
-  // as text under the custom key. Only touched fields travel, and the sender's name is
+  // fingerprint while it equals the built-in text and as its text otherwise; with an own template (stored, or opened from
+  // a share link) selected it travels as its name and text under the custom key, without its base. Only touched fields
+  // travel, and the sender's name is
   // replaced with {{name}} in field values, edits and the email; the name and language never travel.
   function shareState(){
-    const key=$('type').value,active=workingTemplate,{own,builtin}=templateChoice();
-    const template=own?{key:'custom',subject:active.subject,body:active.body}:
+    const key=$('type').value,active=workingTemplate,choice=templateChoice(),{builtin}=choice;
+    const template=!builtin?{key:'custom',name:templateName(choice),subject:active.subject,body:active.body}:
       FlexTemplateChoice.same(active,builtin)?{key,builtin:FlexShareLink.fingerprint(builtin.subject,builtin.body)}:{key,subject:active.subject,body:active.body};
     const withoutName=text=>FlexShareLink.replaceName(text,$('name').value);
     const fields={};
@@ -420,9 +438,11 @@
     if(unreadable){linkMessages.push(()=>t(linkTexts.unreadable[unreadable.part]));showLinkNotice();return false;}
     if(template){
       // A built-in marker opens the current built-in text; the text of a type that no longer exists opens as the
-      // custom template; a template that is not restored leaves a known type with its built-in template.
+      // custom template; a template that is not restored leaves a known type with its built-in template. A named
+      // template (the sender's own template) opens under its name as the last item of "My templates", for this page only.
       const opened=FlexShareLink.openTemplate(template,defaults);
-      if(opened.template)linkTemplates[opened.key]=opened.template;
+      if(opened.name!==undefined){linkName=opened.name;linkTemplates[LINK_KEY]=opened.template;showOwnTemplates();$('type').value=LINK_KEY;typeMenu.sync();}
+      else if(opened.template)linkTemplates[opened.key]=opened.template;
       if(opened.key){$('type').value=opened.key;typeMenu.sync();}
       if(opened.note)linkMessages.push(()=>t(linkTexts.notes[opened.note]));
       if(opened.problem)problems.unshift(opened.problem);

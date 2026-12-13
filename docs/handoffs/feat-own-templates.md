@@ -244,3 +244,100 @@ on the way: the base note keeps only "Hide"; on a replaced name clash the templa
 one follow the replacement in Create, Save as and Rename, and a renamed template keeps its own base as
 `saveAs` does. The finding that "Custom template" is not yet "Other issue" stays with #22. The finding
 that the "Rename" label is scope creep was rejected: the spec asks for renaming.
+
+# Handoff: feat/own-templates, ticket #22
+
+- Branch: `feat/own-templates`
+- Fixed point: `cb65353` (docs(handoff): record own templates #21 review)
+- Spec: #19 (GitHub issue "Own templates: named templates under "My templates"").
+- Ticket: #22 (GitHub issue "Own templates in share links; "Other issue" type"), the last ticket of the spec. The
+  commit closes it and #19 with `Closes #22` and `Closes #19` once it reaches `main`; #20 and #21 close with their
+  own commits.
+
+## Work
+
+- `src/share-link.js`: the template part may carry `name` beside `subject` and `body` (opened trimmed); a name that
+  is not a string, is empty after trimming, or comes with a built-in marker drops the part (template problem).
+  `openTemplate` opens a named template as `{name, template}` with no key and no note, whatever its key; its text
+  failing the check is `{problem}` alone. `machineInput` then keeps the first type and uses the link's text. The
+  `typeRemoved` note now says "opened as “Other issue”".
+- `src/template-choice.js`: `resolve` of a key that only a share link template stands for gives that text with no
+  own, built-in or base.
+- `src/app.js`:
+  - a share link's own template is the page-only menu item `own:link` (`LINK_KEY`), last in "My templates" after
+    the sorted own templates, labelled with the link's name (untranslated); `linkName` holds the name;
+  - `templateName(choice)`: the own template's or the link's name; the menu button shows it, there is no type hint,
+    and Save, Rename and Delete stay hidden for `own:link`;
+  - `shareState`: a stored own template or `own:link` travels as `{key: 'custom', name, subject, body}` (working
+    copy, no base);
+  - Save as on `own:link`: the prompt is prefilled with the link's name, the template has no base, and the
+    `own:link` item and its text leave the page once the name passes the checks;
+  - "New template…" preselects Blank while `own:link` is selected;
+  - selecting `custom` no longer opens the editor.
+- `templates/custom.md`: label "Other issue"; `translations/ru.json`: "Other issue" → "Другая проблема" (replaces
+  "Custom template"), the new `typeRemoved` text.
+- `docs/template-fields.md`, `tests/README.md`: updated.
+
+Tests: `tests/share-link.test.mjs` (named template round trip, trimmed name, damaged names, `openTemplate` and
+`machineInput` of a named template, the new note text), `tests/template-choice.test.mjs` (link-only key),
+`tests/optional-fields.browser.py` (8 new tests: the link carries name and working text, opening under the name at
+the end of "My templates" without changing storage, coming back after a type switch and Discard edits, Save as
+prefilled and without base dropping the link item, Save as on a built-in template with an empty name, a damaged name,
+"New template…" preselecting Blank, "Other issue" in both languages without opening the editor; helper `open_editor`,
+`named_link`).
+
+## Problems found and decisions
+
+Approved with the plan (one question each): test seams 1, 2 and template-choice; the link format
+`{key: 'custom', name, subject, body}` (an older page opens it as an edit of "Other issue"); the `own:link` item at
+the end of "My templates"; damaged names = not a string, empty after trimming, or a name with a built-in marker (no
+length check: the name rules apply on saving, as in `parse`); the `own:link` item is removed after Save as; only the
+`typeRemoved` note changes, the hint of the custom type stays. Plan decisions: `openTemplate` returns no key for a
+named template; `machineInput` ignores the name; `resolve` gives no base for a link-only key; the prompt is prefilled
+only for `own:link`; `shareState` sends the name for stored and link own templates, so the sender's reload opens
+their template as `own:link`, not as their stored template.
+
+During the work:
+- The `check-bans` hook read the answer "Только заметку" as a ban on tests, documentation, specifications and
+  dependencies; the user lifted it ("Снимаю запрет…").
+- The browser suite needed Python Playwright; installed in a scratchpad venv with `uv` after the user's approval,
+  run with the preinstalled Chromium on `PATH`.
+- Many browser tests opened the editor only through the removed side effect of selecting `custom` (also after
+  `seed_own_templates`, whose reload reopens the setUp link's `custom` type). Root cause fixed in the tests: `setUp`,
+  `apply_template` and `seed_own_templates` open the editor with `open_editor()`, and three tests on fresh pages open
+  it explicitly. No assertion was weakened. The first full run was stopped (with the user's confirmation) because
+  every such test waited 30 s.
+- Found while implementing (approved: "Предвыбирать Blank"): "New template…" left the base select without a value
+  while `own:link` was selected.
+- Two new browser tests passed before the app change (the damaged name, rejected by step 1, and the empty prompt of a
+  built-in template, unchanged behaviour); they stay as regression tests.
+- `tests/__pycache__/` is bytecode written by the browser suite runner; not part of the work.
+
+## Deviations from the spec and the plan
+
+- None beyond the decisions above. The plan gained the Blank preselection (approved during the work).
+
+## Risks for the reviewer
+
+- `own:link` lives only in `linkName` and `linkTemplates`; check that every path that rebuilds the menu
+  (`showOwnTemplates`) keeps it, and that Save as with a declined replacement or a failing name keeps it.
+- `shareState` treats every non-built-in choice as named: check that no other key reaches it without `linkName`.
+- A shared own template whose name equals a stored own template's shows two items with the same name until it is
+  saved (Save as then asks to replace).
+- The sender's own reload reopens their template as `own:link` (decision above), so Save, Rename and Delete are
+  hidden after a reload with the link in the address bar.
+
+## Checks
+
+- `node scripts/build.mjs` (src/, templates/custom.md, translations/ru.json): passed, no warnings, 166 translations.
+- `node --test tests/share-link.test.mjs tests/template-choice.test.mjs tests/template-start-time.test.mjs` (they
+  load the changed `src/share-link.js`, `src/template-choice.js`, and all `templates/*.md`): 118/118 passed.
+- `tests/optional-fields.browser.py` (built page; every test loads the changed sources): 178/178 passed.
+- Not run: `own-templates.test.mjs` (loads `src/own-templates.js`, unchanged), `optional-fields`,
+  `template-defaults`, `template-email`, `template-variables` (they read `src/templating.js`, unchanged) and
+  `ui-strings.test.mjs` (reads `scripts/ui-strings.mjs`, unchanged). The changed documentation is read by no check.
+- No formatter or linter is configured in the repository.
+
+## Suggested skills
+
+`code-review`, `review-feedback`, `code-quality`, `investigation`.
