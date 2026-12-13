@@ -341,3 +341,19 @@ During the work:
 ## Suggested skills
 
 `code-review`, `review-feedback`, `code-quality`, `investigation`.
+
+## Review
+
+- Branch: `feat/own-templates`
+- Fixed point: `cb65353`
+- Reviewed commit: `2d85146`
+- Fix decision: Fix all confirmed findings
+- Fix commits: `0934b28`
+
+Choices made on the way: a share link made from an own template also carries its id (16 lowercase hex
+characters), and a link whose id names an own template stored in the opening browser selects that template with
+the link's text as a page-only edit; an invalid id, or an id without a name, drops the template part. This
+replaces the plan decision that the sender's reload opens their template as `own:link`. The "Other issue" hint is
+now "Describe the issue in the email before sending it." ("Опиши проблему в письме перед отправкой."), replacing
+the decision to keep the old hint. `FlexTemplateChoice.resolve` takes `linkOwn` and returns `name` and `shared`;
+the link item's key is `FlexOwnTemplates.linkKey`.
