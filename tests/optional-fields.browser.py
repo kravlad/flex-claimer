@@ -182,20 +182,387 @@ class OptionalFieldsTests(unittest.TestCase):
         page.locator('#language').select_option('ru')
         self.assertEqual(last.inner_text().replace('›', '').strip(), 'Мои шаблоны')
 
-    def test_the_empty_my_templates_group_does_not_open(self):
+    def test_with_no_own_templates_my_templates_opens_with_new_template_as_its_only_item_translated(self):
         group = self.page.locator('#typeMenuList > li > .menu-group').last
         submenu = group.locator('xpath=following-sibling::ul')
-        self.page.locator('#typeButton').click()
-        for how in ['click', 'ArrowRight', 'Enter', 'Space']:
-            with self.subTest(how=how):
-                if how == 'click':
-                    group.click()
-                else:
+        for language, label in [('en', 'New template…'), ('ru', 'Новый шаблон…')]:
+            for how in ['ArrowRight', 'Enter', 'Space']:
+                with self.subTest(language=language, how=how):
+                    self.page.locator('#language').select_option(language)
+                    self.page.locator('#typeButton').click()
                     group.focus()
                     group.press(how)
-                self.assertTrue(submenu.is_hidden())
-                self.assertEqual(group.get_attribute('aria-expanded'), 'false')
-                self.assertEqual(self.page.evaluate('document.activeElement.id'), group.get_attribute('id'))
+                    self.assertTrue(submenu.is_visible())
+                    self.assertEqual(group.get_attribute('aria-expanded'), 'true')
+                    entry = submenu.locator('.menu-entry')
+                    self.assertEqual([text.strip() for text in entry.all_text_contents()], [label])
+                    self.assertEqual((entry.get_attribute('role'), entry.get_attribute('aria-checked')), ('menuitem', None))
+                    self.assertEqual(self.page.evaluate('document.activeElement.dataset.key'), 'own:new')
+                    self.page.keyboard.press('Escape')
+                    self.page.keyboard.press('Escape')
+                    self.assertTrue(self.page.locator('#typeMenuList').is_hidden())
+
+    def test_new_template_is_the_first_item_of_my_templates_before_the_own_templates(self):
+        self.seed_own_templates(self.own_template(1, 'beta'), self.own_template(2, 'Alpha'))
+        own_group = self.page.locator('#typeMenuList > li > .menu-group').last.locator('xpath=following-sibling::ul')
+        entries = own_group.locator('.menu-entry')
+        self.assertEqual([text.strip() for text in entries.all_text_contents()], ['New template…', 'Alpha', 'beta'])
+        self.assertEqual([entries.nth(i).get_attribute('role') for i in range(3)], ['menuitem', 'menuitemradio', 'menuitemradio'])
+        self.choose(f'own:{1:016x}')
+        self.assertEqual([text.strip() for text in entries.all_text_contents()], ['New template…', 'Alpha', 'beta'])
+        self.assertEqual(entries.first.get_attribute('aria-checked'), None)
+
+    def open_new_template(self, how='Enter'):
+        """Opens the "New template…" dialog from the type menu, activating the item by the given key or by a click."""
+        self.page.locator('#typeButton').click()
+        group = self.page.locator('#typeMenuList > li > .menu-group').last
+        group.focus()
+        group.press('ArrowRight')
+        item = self.page.locator('[data-key="own:new"]')
+        if how == 'click':
+            item.click()
+        else:
+            item.press(how)
+
+    def test_new_template_opens_the_new_template_dialog_and_keeps_the_issue_type_and_the_email(self):
+        email = (self.page.locator('#subject').input_value(), self.page.locator('#body').input_value())
+        changes = self.page.evaluate("window.typeChanges = 0; document.getElementById('type').addEventListener('change', () => window.typeChanges++)")
+        dialog = self.page.locator('#newTemplateDialog')
+        for how in ['Enter', 'Space', 'click']:
+            with self.subTest(how=how):
+                self.open_new_template(how)
+                self.assertTrue(dialog.is_visible())
+                self.assertTrue(self.page.locator('#typeMenuList').is_hidden())
+                self.assertEqual(dialog.locator('h2').inner_text(), 'New template')
+                self.assertEqual(self.page.locator('#type').input_value(), 'custom')
+                self.assertEqual(self.page.evaluate('window.typeChanges'), 0)
+                self.assertEqual((self.page.locator('#subject').input_value(), self.page.locator('#body').input_value()), email)
+                self.page.locator('#newTemplateCancel').click()
+                self.assertTrue(dialog.is_hidden())
+
+    def base_choices(self):
+        """The "Base template" choices of the New template dialog: ['option', label, value] or ['group', label, [[label, value]…]]."""
+        return self.page.evaluate("""[...document.getElementById('newTemplateBase').children].map(child => child.tagName === 'OPTGROUP' ?
+          ['group', child.label, [...child.children].map(option => [option.textContent, option.value])] : ['option', child.textContent, child.value])""")
+
+    def menu_choices(self):
+        """The selectable entries of the type menu in the shape of base_choices, keyed by their menu keys."""
+        return self.page.evaluate("""[...document.querySelectorAll('#typeMenuList > li')].map(item => {
+          const group = item.querySelector(':scope > .menu-group'), label = entry => entry.querySelector('.menu-label').textContent;
+          return group ? ['group', label(group), [...item.querySelectorAll('.menu-item')].map(leaf => [label(leaf), leaf.dataset.key])] :
+            ['option', label(item.firstElementChild), item.firstElementChild.dataset.key];
+        })""")
+
+    def test_the_base_choices_are_blank_then_the_built_in_templates_as_in_the_menu_then_the_own_templates(self):
+        self.seed_own_templates(self.own_template(1, 'beta'), self.own_template(2, 'Alpha'))
+        for language, blank in [('en', 'Blank'), ('ru', 'Пустой')]:
+            with self.subTest(language=language):
+                self.page.locator('#language').select_option(language)
+                self.open_new_template()
+                choices = self.base_choices()
+                self.assertEqual(choices, [['option', blank, ''], *self.menu_choices()])
+                self.assertEqual(choices[-1], ['group', 'Мои шаблоны' if language == 'ru' else 'My templates',
+                                               [['Alpha', f'own:{2:016x}'], ['beta', f'own:{1:016x}']]])
+                self.assertGreater(len([choice for choice in choices if choice[0] == 'group']), 1)
+                self.assertIn('option', [choice[0] for choice in choices[1:]])
+                self.page.keyboard.press('Escape')
+
+    def test_the_base_choice_preselects_the_current_template(self):
+        self.seed_own_templates(self.own_template(1, 'Late arrival'))
+        base = self.page.locator('#newTemplateBase')
+        for key in ['accountPause', f'own:{1:016x}', 'custom']:
+            with self.subTest(key=key):
+                self.choose(key)
+                self.open_new_template()
+                self.assertEqual(base.input_value(), key)
+                self.page.keyboard.press('Escape')
+        self.open_link(self.page, self.make_link({'template': {'key': 'accountPause', 'subject': 'Link subject', 'body': 'Link body'}}))
+        expect(self.page.locator('#templateSubject')).to_have_value('Link subject')
+        self.open_new_template()
+        self.assertEqual(base.input_value(), 'accountPause')
+
+    def create_template(self, name, base=None):
+        """Opens the New template dialog, enters the name, chooses the base by value unless None and selects Create."""
+        self.open_new_template()
+        self.page.locator('#newTemplateName').fill(name)
+        if base is not None:
+            self.page.locator('#newTemplateBase').select_option(base)
+        self.page.locator('#newTemplateCreate').click()
+
+    def assert_created(self, name, subject, body):
+        """Checks that the own template just created is selected, listed and open in the editor, the dialog closed."""
+        made = next(own for own in self.stored_own_templates() if own['name'] == name)
+        self.assertTrue(self.page.locator('#newTemplateDialog').is_hidden())
+        self.assertEqual(self.page.locator('#type').input_value(), f'own:{made["id"]}')
+        self.assertEqual(self.page.locator('#typeButtonText').inner_text(), name)
+        self.assertIn(name, self.own_menu_names())
+        self.assertTrue(self.page.locator('#templateEditor').evaluate('el => el.open'))
+        self.assertEqual(self.editor_text(), (subject, body))
+        self.assertEqual(self.page.locator('#templateStatus').inner_text(), 'Template saved in this browser.')
+        return made
+
+    def test_create_from_a_built_in_base_stores_its_shipped_text_as_the_base_and_opens_it_in_the_editor(self):
+        builtin = self.page.evaluate('FLEX_CLAIMER_DATA.templates.accountPause')
+        self.page.locator('#templateBody').fill('An edit of the current template')
+        self.create_template('  Paused account ', 'accountPause')
+        made = self.assert_created('Paused account', builtin['subject'], builtin['body'])
+        self.assertEqual(self.stored_own_templates(), [{'id': made['id'], 'name': 'Paused account', 'subject': builtin['subject'], 'body': builtin['body'],
+                                                        'base': {'key': 'accountPause', 'subject': builtin['subject'], 'body': builtin['body']}}])
+        self.assertRegex(made['id'], r'^[0-9a-f]{16}$')
+
+    def test_create_from_an_own_base_stores_its_stored_text_and_links_it_by_id(self):
+        source = self.own_template(1, 'Late arrival', 'Stored {{station}}', 'Stored body')
+        self.seed_own_templates(source)
+        self.create_template('Late arrival, copy', f'own:{1:016x}')
+        made = self.assert_created('Late arrival, copy', 'Stored {{station}}', 'Stored body')
+        self.assertEqual(self.stored_own_templates(), [source, {'id': made['id'], 'name': 'Late arrival, copy', 'subject': 'Stored {{station}}',
+                                                                'body': 'Stored body', 'base': {'id': source['id'], 'subject': 'Stored {{station}}', 'body': 'Stored body'}}])
+        self.assertNotEqual(made['id'], source['id'])
+        self.assertEqual(self.own_menu_names(), ['Late arrival', 'Late arrival, copy'])
+
+    def test_create_from_blank_stores_an_empty_template_without_a_base_and_opens_it_empty(self):
+        self.create_template('From scratch', '')
+        made = self.assert_created('From scratch', '', '')
+        self.assertEqual(self.stored_own_templates(), [{'id': made['id'], 'name': 'From scratch', 'subject': '', 'body': ''}])
+        self.open_link(self.page, URL)
+        self.choose(f'own:{made["id"]}')
+        self.assertEqual(self.editor_text(), ('', ''))
+
+    def test_create_keeps_manual_email_edits_with_the_update_from_template_notice(self):
+        self.page.locator('#body').fill('My manual draft')
+        self.create_template('Paused account', 'accountPause')
+        self.assertEqual(self.page.locator('#body').input_value(), 'My manual draft')
+        self.assertTrue(self.page.locator('#pendingNotice').is_visible())
+        self.page.locator('#regenerate').click()
+        self.assertTrue(self.page.locator('#pendingNotice').is_hidden())
+        self.assertNotEqual(self.page.locator('#body').input_value(), 'My manual draft')
+
+    def test_an_empty_or_too_long_name_shows_why_in_the_dialog_which_stays_open_and_nothing_is_stored(self):
+        statuses = {'en': ('Enter a template name.', 'The template name can be at most 80 characters long.'),
+                    'ru': ('Введи название шаблона.', 'Название шаблона может быть не длиннее 80 символов.')}
+        for language, (empty, too_long) in statuses.items():
+            for name, status in [('   ', empty), ('b' * 81, too_long)]:
+                with self.subTest(language=language, name=name):
+                    self.page.locator('#language').select_option(language)
+                    self.create_template(name)
+                    self.assertTrue(self.page.locator('#newTemplateDialog').is_visible())
+                    self.assertEqual(self.page.locator('#newTemplateStatus').inner_text(), status)
+                    self.assertEqual(self.page.locator('#templateStatus').inner_text(), '')
+                    self.assertEqual(json.loads(self.storage(self.page).get(STORAGE_KEY, '{}')).get('ownTemplates', []), [])
+                    self.assertEqual(self.page.locator('#type').input_value(), 'custom')
+                    self.page.locator('#newTemplateCancel').click()
+
+    def test_a_name_of_an_existing_own_template_asks_to_replace_it_and_no_keeps_the_dialog_open(self):
+        existing, other = self.own_template(1, 'Late arrival', 'Old subject', 'Old body'), self.own_template(2, 'Other')
+        self.seed_own_templates(existing, other)
+        builtin = self.page.evaluate('FLEX_CLAIMER_DATA.templates.accountPause')
+        dialogs = self.answer_dialogs(None, '')
+        question = ('confirm', 'An own template named “Late arrival” already exists. Replace it?')
+        self.create_template(' late ARRIVAL ', 'accountPause')
+        self.assertEqual(dialogs, [question])
+        self.assertTrue(self.page.locator('#newTemplateDialog').is_visible())
+        self.assertEqual(self.stored_own_templates(), [existing, other])
+        self.page.locator('#newTemplateCreate').click()
+        self.assertEqual(dialogs, [question] * 2)
+        self.assert_created('late ARRIVAL', builtin['subject'], builtin['body'])
+        self.assertEqual(self.stored_own_templates(), [{'id': existing['id'], 'name': 'late ARRIVAL', 'subject': builtin['subject'], 'body': builtin['body'],
+                                                        'base': {'key': 'accountPause', 'subject': builtin['subject'], 'body': builtin['body']}}, other])
+        self.assertEqual(self.own_menu_names(), ['late ARRIVAL', 'Other'])
+
+    def test_cancel_and_escape_close_the_new_template_dialog_and_store_nothing(self):
+        for how in ['Cancel', 'Escape']:
+            with self.subTest(how=how):
+                self.open_new_template()
+                self.page.locator('#newTemplateName').fill('Not stored')
+                if how == 'Cancel':
+                    self.page.locator('#newTemplateCancel').click()
+                else:
+                    self.page.locator('#newTemplateName').press('Escape')
+                self.assertTrue(self.page.locator('#newTemplateDialog').is_hidden())
+                self.assertEqual(json.loads(self.storage(self.page).get(STORAGE_KEY, '{}')).get('ownTemplates', []), [])
+                self.assertEqual(self.own_menu_names(), [])
+                self.assertEqual(self.page.locator('#type').input_value(), 'custom')
+                self.open_new_template()
+                self.assertEqual(self.page.locator('#newTemplateName').input_value(), '')
+                self.page.locator('#newTemplateCancel').click()
+
+    def based_on_builtin(self, number, name, key, subject=None, body=None):
+        """A stored own template with an id made from number, based on the built-in template key; its recorded base
+        text is the shipped text unless subject or body is given, and its own text is the recorded base text."""
+        builtin = self.page.evaluate('key => FLEX_CLAIMER_DATA.templates[key]', key)
+        base = {'key': key, 'subject': builtin['subject'] if subject is None else subject, 'body': builtin['body'] if body is None else body}
+        return {**self.own_template(number, name, base['subject'], base['body']), 'base': base}
+
+    def based_on_own(self, number, name, source):
+        """A stored own template with an id made from number, based on the stored own template source with its text."""
+        return {**self.own_template(number, name, source['subject'], source['body']),
+                'base': {'id': source['id'], 'subject': source['subject'], 'body': source['body']}}
+
+    def base_line(self):
+        """The "Made from" line of the editor as shown, or None while it is hidden."""
+        line = self.page.locator('#baseLine')
+        return line.inner_text().strip() if line.is_visible() else None
+
+    def test_the_editor_of_an_own_template_based_on_a_built_in_one_shows_its_translated_label_and_the_use_base_button(self):
+        self.seed_own_templates(self.based_on_builtin(1, 'Paused', 'accountPause'))
+        self.choose(f'own:{1:016x}')
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        self.assertEqual(self.base_line(), 'Made from: Seven-day account pause — canceled blocks')
+        self.assertEqual(self.page.locator('#useBaseText').inner_text(), 'Use base template text')
+        self.page.locator('#language').select_option('ru')
+        self.assertEqual(self.base_line(), 'Сделан из шаблона: Пауза аккаунта на 7 дней — отменённые блоки')
+        self.assertEqual(self.page.locator('#useBaseText').inner_text(), 'Взять текст базового')
+
+    def test_the_editor_of_an_own_template_based_on_an_own_one_shows_its_name_as_typed_and_untranslated(self):
+        source = self.own_template(1, 'Cancel')
+        self.seed_own_templates(source, self.based_on_own(2, 'Copy', source))
+        self.page.locator('#language').select_option('ru')
+        self.choose(f'own:{2:016x}')
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        self.assertEqual(self.base_line(), 'Сделан из шаблона: Cancel')
+        self.page.locator('#language').select_option('en')
+        self.page.locator('#language').select_option('ru')
+        self.assertEqual(self.base_line(), 'Сделан из шаблона: Cancel')
+        self.assertTrue(self.page.locator('#useBaseText').is_visible())
+
+    def test_no_made_from_line_or_use_base_button_for_built_in_link_and_unbased_own_templates(self):
+        self.seed_own_templates(self.based_on_builtin(1, 'Paused', 'accountPause'), self.own_template(2, 'Unbased'))
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        for key in ['custom', 'accountPause', f'own:{2:016x}']:
+            with self.subTest(key=key):
+                self.choose(f'own:{1:016x}')
+                self.choose(key)
+                self.assertIsNone(self.base_line())
+                self.assertTrue(self.page.locator('#useBaseText').is_hidden())
+        self.choose('custom')
+        before = self.page.evaluate('location.hash')
+        self.page.locator('#templateBody').fill('A link edit')
+        self.page.wait_for_function('before => location.hash !== before', arg=before)
+        self.open_link(self.page, self.page.url)
+        self.assertEqual(self.editor_text()[1], 'A link edit')
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        self.assertIsNone(self.base_line())
+
+    def assert_took_base_text(self, button, dialogs):
+        """Selects the "Use base template text" button by id on an own template 1 named "Pay $& more" based on the
+        built-in accountPause with an old recorded text, with a manual email edit, after answering dialogs: checks
+        the confirm text, that the template and its recorded base text became the shipped text, and that the email
+        edit stays with the "Update from template" notice."""
+        builtin = self.page.evaluate('FLEX_CLAIMER_DATA.templates.accountPause')
+        self.page.locator('#body').fill('My manual draft')
+        self.assertIsNotNone(self.base_note())
+        self.page.locator(f'#{button}').click()
+        self.assertIsNone(self.base_note())
+        self.assertEqual(dialogs, [('confirm', 'Replace the text of “Pay $& more” with the current text of its base template?')])
+        self.assertEqual(self.stored_own_templates(), [{'id': f'{1:016x}', 'name': 'Pay $& more', 'subject': builtin['subject'], 'body': builtin['body'],
+                                                        'base': {'key': 'accountPause', 'subject': builtin['subject'], 'body': builtin['body']}}])
+        self.assertEqual(self.editor_text(), (builtin['subject'], builtin['body']))
+        self.assertEqual(self.page.locator('#templateStatus').inner_text(), 'Template saved in this browser.')
+        self.assertEqual(self.page.locator('#body').input_value(), 'My manual draft')
+        self.assertTrue(self.page.locator('#pendingNotice').is_visible())
+
+    def test_use_base_template_text_in_the_editor_asks_then_takes_the_current_text_of_the_base(self):
+        self.seed_own_templates(self.based_on_builtin(1, 'Pay $& more', 'accountPause', 'Old subject', 'Old body'))
+        self.choose(f'own:{1:016x}')
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        self.assert_took_base_text('useBaseText', self.answer_dialogs(''))
+
+    def test_cancelling_use_base_template_text_changes_nothing(self):
+        stored = self.based_on_builtin(1, 'Pay $& more', 'accountPause', 'Old subject', 'Old body')
+        self.seed_own_templates(stored)
+        self.choose(f'own:{1:016x}')
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        dialogs = self.answer_dialogs(None)
+        self.page.locator('#useBaseText').click()
+        self.assertEqual(len(dialogs), 1)
+        self.assertEqual(self.stored_own_templates(), [stored])
+        self.assertEqual(self.editor_text(), ('Old subject', 'Old body'))
+        self.assertEqual(self.page.locator('#templateStatus').inner_text(), '')
+
+    def base_note(self):
+        """The text of the note that the base template has changed, or None while it is hidden."""
+        note = self.page.locator('#baseNotice')
+        return note.inner_text().split('\n')[0].strip() if note.is_visible() else None
+
+    def test_the_base_note_shows_under_the_menu_while_a_built_in_base_differs_from_its_recorded_text_also_with_the_editor_closed(self):
+        self.seed_own_templates(self.based_on_builtin(1, 'Changed', 'accountPause', 'Old subject', 'Old body'), self.based_on_builtin(2, 'Same', 'accountPause'))
+        self.page.locator('#templateEditor').evaluate('el => { el.open = false; }')
+        self.assertIsNone(self.base_note())
+        self.choose(f'own:{1:016x}')
+        self.assertEqual(self.base_note(), 'Its base template has changed since this template took its text.')
+        self.assertEqual(self.page.locator('#baseNotice button').all_inner_texts(), ['Use base template text', 'Hide'])
+        self.assertFalse(self.page.locator('#templateEditor').evaluate('el => el.open'))
+        self.choose(f'own:{2:016x}')
+        self.assertIsNone(self.base_note())
+        self.choose('accountPause')
+        self.assertIsNone(self.base_note())
+        self.page.locator('#language').select_option('ru')
+        self.choose(f'own:{1:016x}')
+        self.assertEqual(self.base_note(), 'Базовый шаблон изменился с тех пор, как этот шаблон взял его текст.')
+        self.assertEqual(self.page.locator('#baseNotice button').all_inner_texts(), ['Взять текст базового', 'Скрыть'])
+
+    def test_the_base_note_shows_once_save_on_the_base_own_template_changes_its_text(self):
+        source = self.own_template(1, 'Source')
+        self.seed_own_templates(source, self.based_on_own(2, 'Copy', source))
+        self.choose(f'own:{2:016x}')
+        self.assertIsNone(self.base_note())
+        self.choose(f'own:{1:016x}')
+        self.page.locator('#templateBody').fill('Changed source body')
+        self.page.locator('#saveOwnTemplate').click()
+        self.assertIsNone(self.base_note())
+        self.choose(f'own:{2:016x}')
+        self.assertEqual(self.base_note(), 'Its base template has changed since this template took its text.')
+
+    def test_hide_dismisses_the_base_note_for_good_until_the_base_changes_once_more(self):
+        source = self.own_template(1, 'Source', 'Source subject', 'Source body')
+        stale = {**self.own_template(2, 'Copy', 'Old subject', 'Old body'), 'base': {'id': source['id'], 'subject': 'Old subject', 'body': 'Old body'}}
+        self.seed_own_templates(source, stale)
+        self.choose(f'own:{2:016x}')
+        self.assertIsNotNone(self.base_note())
+        self.page.locator('#hideBaseNotice').click()
+        self.assertIsNone(self.base_note())
+        self.assertEqual(self.page.locator('#templateStatus').inner_text(), '')
+        self.assertEqual(self.stored_own_templates(), [source, {**stale, 'base': {**stale['base'], 'hidden': {'subject': 'Source subject', 'body': 'Source body'}}}])
+        self.open_link(self.page, URL)
+        self.choose(f'own:{2:016x}')
+        self.assertIsNone(self.base_note())
+        self.choose(f'own:{1:016x}')
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        self.page.locator('#templateBody').fill('Changed source body')
+        self.page.locator('#saveOwnTemplate').click()
+        self.choose(f'own:{2:016x}')
+        self.assertEqual(self.base_note(), 'Its base template has changed since this template took its text.')
+
+    def test_creating_a_template_from_one_with_the_base_note_selects_it_without_the_note(self):
+        self.seed_own_templates(self.based_on_builtin(1, 'Changed', 'accountPause', 'Old subject', 'Old body'))
+        self.choose(f'own:{1:016x}')
+        self.assertIsNotNone(self.base_note())
+        self.create_template('Made from changed', f'own:{1:016x}')
+        self.assert_created('Made from changed', 'Old subject', 'Old body')
+        self.assertIsNone(self.base_note())
+        self.assertEqual(self.base_line(), 'Made from: Changed')
+
+    def test_an_own_template_whose_base_is_gone_on_load_keeps_its_text_and_loses_the_link_at_the_next_save(self):
+        removed_type = {**self.own_template(1, 'Removed type', 'Kept subject 1', 'Kept body 1'),
+                        'base': {'key': 'removedIssueType', 'subject': 'Old subject', 'body': 'Old body'}}
+        missing_own = {**self.own_template(2, 'Missing own', 'Kept subject 2', 'Kept body 2'),
+                       'base': {'id': f'{9:016x}', 'subject': 'Old subject', 'body': 'Old body'}}
+        self.seed_own_templates(removed_type, missing_own)
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        for number in [1, 2]:
+            with self.subTest(number=number):
+                self.choose(f'own:{number:016x}')
+                self.assertEqual(self.editor_text(), (f'Kept subject {number}', f'Kept body {number}'))
+                self.assertIsNone(self.base_line())
+                self.assertIsNone(self.base_note())
+        self.page.locator('#language').select_option('ru')
+        self.assertEqual(self.stored_own_templates(), [self.own_template(1, 'Removed type', 'Kept subject 1', 'Kept body 1'),
+                                                       self.own_template(2, 'Missing own', 'Kept subject 2', 'Kept body 2')])
+
+    def test_use_base_template_text_in_the_base_note_works_like_the_editor_button(self):
+        self.seed_own_templates(self.based_on_builtin(1, 'Pay $& more', 'accountPause', 'Old subject', 'Old body'))
+        self.choose(f'own:{1:016x}')
+        self.assert_took_base_text('noticeUseBaseText', self.answer_dialogs(''))
 
     def test_stored_replacements_of_built_in_templates_are_ignored_and_dropped_at_the_next_save(self):
         builtins = self.page.evaluate('FLEX_CLAIMER_DATA.templates')
@@ -307,8 +674,8 @@ class OptionalFieldsTests(unittest.TestCase):
 
     def test_the_editor_has_no_apply_and_save_or_restore_default_buttons_in_either_language(self):
         self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
-        for language, hint, buttons in [('en', 'Edits apply to this email only. To keep them, save them as a separate template.', ['Save', 'Save as a separate template', 'Discard edits']),
-                                        ('ru', 'Правки применяются только к этому письму. Чтобы оставить их, сохрани их как отдельный шаблон.', ['Сохранить', 'Сохранить как отдельный шаблон', 'Отменить правки'])]:
+        for language, hint, buttons in [('en', 'Edits apply to this email only. To keep them, save them as a separate template.', ['Save', 'Save as a separate template', 'Rename', 'Discard edits', 'Delete template']),
+                                        ('ru', 'Правки применяются только к этому письму. Чтобы оставить их, сохрани их как отдельный шаблон.', ['Сохранить', 'Сохранить как отдельный шаблон', 'Переименовать', 'Отменить правки', 'Удалить шаблон'])]:
             with self.subTest(language=language):
                 self.page.locator('#language').select_option(language)
                 self.assertEqual(self.page.locator('#saveTemplate, #resetTemplate').count(), 0)
@@ -317,8 +684,8 @@ class OptionalFieldsTests(unittest.TestCase):
                     self.assertNotIn(gone, text)
                 self.assertIn(hint, text)
                 self.assertEqual(self.page.locator('.template-actions button').all_inner_texts(), buttons)
-                # On a built-in template the own template's Save is hidden.
-                self.assertEqual(self.page.locator('.template-actions button:visible').all_inner_texts(), buttons[1:])
+                # On a built-in template the own template's Save, Rename and Delete are hidden.
+                self.assertEqual(self.page.locator('.template-actions button:visible').all_inner_texts(), [buttons[1], buttons[3]])
 
     def test_save_as_a_separate_template_on_an_edited_built_in_template_asks_only_for_a_name_and_selects_it(self):
         builtin = self.page.evaluate('FLEX_CLAIMER_DATA.templates.custom')
@@ -562,6 +929,340 @@ class OptionalFieldsTests(unittest.TestCase):
         self.assertTrue(save.is_enabled())
         self.choose('custom')
         self.assertTrue(save.is_hidden())
+
+    def test_rename_is_shown_only_for_an_own_template_in_either_language(self):
+        self.seed_own_templates(self.own_template(1, 'Late arrival'))
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        rename = self.page.locator('#renameOwnTemplate')
+        for language, label in [('en', 'Rename'), ('ru', 'Переименовать')]:
+            with self.subTest(language=language):
+                self.page.locator('#language').select_option(language)
+                self.choose('custom')
+                self.assertTrue(rename.is_hidden())
+                self.choose('accountPause')
+                self.assertTrue(rename.is_hidden())
+                self.choose(f'own:{1:016x}')
+                self.assertEqual(rename.inner_text(), label)
+                self.assertTrue(rename.is_visible())
+        self.choose('custom')
+        self.open_link(self.page, self.make_link({'template': {'key': 'custom', 'subject': 'Link subject', 'body': 'Link body'}}))
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        self.assertTrue(rename.is_hidden())
+
+    def test_rename_stores_the_new_trimmed_name_keeping_id_text_and_base_resorts_the_menu_and_survives_a_reload(self):
+        paused = self.based_on_builtin(1, 'Alpha', 'accountPause', 'Old subject', 'Old body')
+        self.seed_own_templates(paused, self.own_template(2, 'Zulu'))
+        key = f'own:{1:016x}'
+        self.choose(key)
+        dialogs = self.answer_dialogs('  Zzz ')
+        self.page.locator('#renameOwnTemplate').click()
+        self.assertEqual(dialogs, [('prompt', 'Template name:')])
+        self.assertEqual(self.stored_own_templates(), [{**paused, 'name': 'Zzz'}, self.own_template(2, 'Zulu')])
+        self.assertEqual(self.own_menu_names(), ['Zulu', 'Zzz'])
+        self.assertEqual(self.page.locator('#type').input_value(), key)
+        self.assertEqual(self.page.locator('#typeButtonText').inner_text(), 'Zzz')
+        own_group = self.page.locator('#typeMenuList > li > .menu-group').last.locator('xpath=following-sibling::ul')
+        self.assertEqual(own_group.locator(f'[data-key="{key}"]').get_attribute('aria-checked'), 'true')
+        self.assertEqual(self.page.locator('#templateStatus').inner_text(), 'Template saved in this browser.')
+        self.open_link(self.page, URL)
+        self.assertEqual(self.own_menu_names(), ['Zulu', 'Zzz'])
+        self.choose(key)
+        self.assertEqual(self.page.locator('#typeButtonText').inner_text(), 'Zzz')
+        self.assertEqual(self.editor_text(), ('Old subject', 'Old body'))
+
+    def test_the_rename_prompt_is_prefilled_with_the_current_name(self):
+        self.seed_own_templates(self.own_template(1, 'Pay $& more'))
+        self.choose(f'own:{1:016x}')
+        defaults = []
+        self.page.remove_listener('dialog', accept_dialog)
+        self.page.on('dialog', lambda dialog: (defaults.append((dialog.type, dialog.message, dialog.default_value)), dialog.dismiss()))
+        self.page.locator('#renameOwnTemplate').click()
+        self.assertEqual(defaults, [('prompt', 'Template name:', 'Pay $& more')])
+
+    def test_cancelling_the_rename_or_entering_an_empty_or_too_long_name_changes_nothing(self):
+        stored = self.own_template(1, 'Late arrival')
+        self.seed_own_templates(stored)
+        key = f'own:{1:016x}'
+        self.choose(key)
+        dialogs = self.answer_dialogs(None, '   ', 'b' * 81, 'b' * 81)
+        statuses = ['', 'Enter a template name.', 'The template name can be at most 80 characters long.', 'Название шаблона может быть не длиннее 80 символов.']
+        for number, status in enumerate(statuses):
+            with self.subTest(status=status):
+                if number == 3:
+                    self.page.locator('#language').select_option('ru')
+                self.page.locator('#renameOwnTemplate').click()
+                self.assertEqual(self.page.locator('#templateStatus').inner_text(), status)
+                self.assertEqual(self.stored_own_templates() if STORAGE_KEY in self.storage(self.page) else [stored], [stored])
+                self.assertEqual(self.own_menu_names(), ['Late arrival'])
+                self.assertEqual(self.page.locator('#typeButtonText').inner_text(), 'Late arrival')
+                self.assertEqual(self.page.locator('#type').input_value(), key)
+        self.assertEqual([dialog_type for dialog_type, _ in dialogs], ['prompt'] * 4)
+
+    def test_renaming_a_template_to_its_own_name_in_another_case_is_no_clash(self):
+        self.seed_own_templates(self.own_template(1, 'Late arrival'), self.own_template(2, 'Other'))
+        self.choose(f'own:{1:016x}')
+        dialogs = self.answer_dialogs('LATE ARRIVAL')
+        self.page.locator('#renameOwnTemplate').click()
+        self.assertEqual(dialogs, [('prompt', 'Template name:')])
+        self.assertEqual(self.stored_own_templates(), [self.own_template(1, 'LATE ARRIVAL'), self.own_template(2, 'Other')])
+        self.assertEqual(self.own_menu_names(), ['LATE ARRIVAL', 'Other'])
+        self.assertEqual(self.page.locator('#typeButtonText').inner_text(), 'LATE ARRIVAL')
+
+    def test_declining_to_replace_the_template_a_rename_clashes_with_changes_nothing(self):
+        stored = [self.own_template(1, 'Late arrival'), self.own_template(2, 'Other')]
+        self.seed_own_templates(*stored)
+        key = f'own:{1:016x}'
+        self.choose(key)
+        dialogs = self.answer_dialogs(' other ', None)
+        self.page.locator('#renameOwnTemplate').click()
+        self.assertEqual(dialogs, [('prompt', 'Template name:'), ('confirm', 'An own template named “Other” already exists. Replace it?')])
+        self.assertEqual(self.stored_own_templates(), stored)
+        self.assertEqual(self.own_menu_names(), ['Late arrival', 'Other'])
+        self.assertEqual(self.page.locator('#typeButtonText').inner_text(), 'Late arrival')
+        self.assertEqual(self.page.locator('#type').input_value(), key)
+        self.assertEqual(self.page.locator('#templateStatus').inner_text(), '')
+
+    def test_replacing_the_template_a_rename_clashes_with_removes_it_and_the_templates_based_on_it_lose_their_base(self):
+        other = self.own_template(2, 'Other', 'Other subject', 'Other body')
+        mine = self.based_on_own(1, 'Mine', other)
+        third = self.based_on_own(3, 'Third', other)
+        fourth = self.based_on_own(4, 'Fourth', mine)
+        self.seed_own_templates(mine, other, third, fourth)
+        key = f'own:{1:016x}'
+        self.choose(key)
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        self.assertEqual(self.base_line(), 'Made from: Other')
+        dialogs = self.answer_dialogs(' other ', '')
+        self.page.locator('#renameOwnTemplate').click()
+        self.assertEqual(dialogs, [('prompt', 'Template name:'), ('confirm', 'An own template named “Other” already exists. Replace it?')])
+        unbased = lambda template: {name: value for name, value in template.items() if name != 'base'}
+        self.assertEqual(self.stored_own_templates(), [{**unbased(mine), 'name': 'other'}, unbased(third), fourth])
+        self.assertEqual(self.own_menu_names(), ['Fourth', 'other', 'Third'])
+        self.assertEqual(self.page.locator('#type').input_value(), key)
+        self.assertEqual(self.page.locator('#typeButtonText').inner_text(), 'other')
+        self.assertEqual(self.editor_text(), ('Other subject', 'Other body'))
+        self.assertIsNone(self.base_line())
+        self.assertEqual(self.page.locator('#templateStatus').inner_text(), 'Template saved in this browser.')
+        self.choose(f'own:{4:016x}')
+        self.assertEqual(self.base_line(), 'Made from: other')
+
+    def test_renaming_keeps_unsaved_editor_edits_and_manual_email_edits(self):
+        stored = self.own_template(1, 'Late arrival', 'Stored subject', 'Stored body')
+        self.seed_own_templates(stored)
+        self.choose(f'own:{1:016x}')
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        self.page.locator('#templateSubject').fill('Edited subject {{station}}')
+        self.page.locator('#templateBody').fill('Edited body {{station}}')
+        self.page.locator('#station').fill('DAX5')
+        self.page.locator('#body').fill('My manual draft')
+        self.answer_dialogs('Renamed')
+        self.page.locator('#renameOwnTemplate').click()
+        self.assertEqual(self.stored_own_templates(), [{**stored, 'name': 'Renamed'}])
+        self.assertEqual(self.editor_text(), ('Edited subject {{station}}', 'Edited body {{station}}'))
+        self.assertEqual(self.page.locator('#station').input_value(), 'DAX5')
+        self.assertEqual((self.page.locator('#subject').input_value(), self.page.locator('#body').input_value()), ('Edited subject DAX5', 'My manual draft'))
+        self.assertFalse(self.page.locator('#pendingNotice').is_visible())
+        self.assertEqual(self.page.locator('#draftBadge').inner_text(), 'Edited by you')
+
+    def test_renaming_works_while_the_template_text_fails_the_check(self):
+        stored = self.own_template(1, 'Late arrival')
+        self.seed_own_templates(stored)
+        self.choose(f'own:{1:016x}')
+        self.page.locator('#templateBody').fill('Hello {{#if station}}')
+        self.assertTrue(self.page.locator('#saveOwnTemplate').is_disabled())
+        rename = self.page.locator('#renameOwnTemplate')
+        self.assertTrue(rename.is_enabled())
+        self.answer_dialogs('Renamed')
+        rename.click()
+        self.assertEqual(self.stored_own_templates(), [{**stored, 'name': 'Renamed'}])
+        self.assertEqual(self.page.locator('#typeButtonText').inner_text(), 'Renamed')
+        self.assertEqual(self.page.locator('#templateBody').input_value(), 'Hello {{#if station}}')
+        self.assertTrue(self.page.locator('#saveOwnTemplate').is_disabled())
+        self.assertTrue(self.page.locator('#saveAsTemplate').is_disabled())
+        self.assertTrue(rename.is_enabled())
+
+    def test_delete_template_is_shown_only_for_an_own_template_in_either_language(self):
+        self.seed_own_templates(self.own_template(1, 'Late arrival'))
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        delete = self.page.locator('#deleteOwnTemplate')
+        for language, label in [('en', 'Delete template'), ('ru', 'Удалить шаблон')]:
+            with self.subTest(language=language):
+                self.page.locator('#language').select_option(language)
+                self.choose('custom')
+                self.assertTrue(delete.is_hidden())
+                self.choose('accountPause')
+                self.assertTrue(delete.is_hidden())
+                self.choose(f'own:{1:016x}')
+                self.assertEqual(delete.inner_text(), label)
+                self.assertTrue(delete.is_visible())
+        self.choose('custom')
+        self.open_link(self.page, self.make_link({'template': {'key': 'custom', 'subject': 'Link subject', 'body': 'Link body'}}))
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        self.assertTrue(delete.is_hidden())
+
+    def test_delete_asks_for_confirmation_naming_the_template_without_a_dependents_line_when_none_is_based_on_it(self):
+        self.seed_own_templates(self.own_template(1, 'Pay $& more'), self.own_template(2, 'Other'))
+        self.choose(f'own:{1:016x}')
+        dialogs = self.answer_dialogs(None, None)
+        self.page.locator('#deleteOwnTemplate').click()
+        self.page.locator('#language').select_option('ru')
+        self.page.locator('#deleteOwnTemplate').click()
+        self.assertEqual(dialogs, [('confirm', 'Delete the own template “Pay $& more”?'), ('confirm', 'Удалить свой шаблон «Pay $& more»?')])
+
+    def test_the_delete_confirmation_lists_the_templates_based_on_it_in_menu_order_on_a_new_line(self):
+        base = self.own_template(1, 'Base', 'Base subject', 'Base body')
+        self.seed_own_templates(base, self.based_on_own(2, 'zeta', base), self.based_on_own(3, 'Alpha $&', base), self.based_on_builtin(4, 'Beta', 'accountPause'))
+        self.choose(f'own:{1:016x}')
+        dialogs = self.answer_dialogs(None, None)
+        self.page.locator('#deleteOwnTemplate').click()
+        self.page.locator('#language').select_option('ru')
+        self.page.locator('#deleteOwnTemplate').click()
+        self.assertEqual(dialogs, [('confirm', 'Delete the own template “Base”?\nIt is the base template of: Alpha $&, zeta. They keep their text but lose the link to it.'),
+                                   ('confirm', 'Удалить свой шаблон «Base»?\nОн базовый для: Alpha $&, zeta. Они сохранят свой текст, но потеряют связь с ним.')])
+
+    def test_deleting_an_unbased_own_template_removes_it_from_storage_and_the_menu_selects_the_first_issue_type_and_survives_a_reload(self):
+        kept = self.own_template(2, 'Kept')
+        self.seed_own_templates(self.own_template(1, 'Late arrival'), kept)
+        self.open_link(self.page, URL)
+        first = self.page.locator('#type').input_value()
+        self.assertNotEqual(first, 'custom')
+        self.choose(f'own:{1:016x}')
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        self.answer_dialogs('')
+        self.page.locator('#deleteOwnTemplate').click()
+        self.assertEqual(self.stored_own_templates(), [kept])
+        self.assertEqual(self.own_menu_names(), ['Kept'])
+        self.assertEqual(self.page.locator('#type').input_value(), first)
+        self.assertEqual(self.page.locator('#typeButtonText').inner_text(), self.page.evaluate('key => FLEX_CLAIMER_DATA.templates[key].label', first))
+        self.assertTrue(self.page.locator('#deleteOwnTemplate').is_hidden())
+        self.open_link(self.page, URL)
+        self.assertEqual(self.own_menu_names(), ['Kept'])
+
+    def test_cancelling_the_delete_confirmation_changes_nothing(self):
+        stored = [self.own_template(1, 'Late arrival', 'Stored subject', 'Stored body'), self.own_template(2, 'Other')]
+        self.seed_own_templates(*stored)
+        key = f'own:{1:016x}'
+        self.choose(key)
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        self.page.locator('#templateBody').fill('Edited body')
+        self.answer_dialogs(None)
+        self.page.locator('#deleteOwnTemplate').click()
+        self.assertEqual(self.stored_own_templates() if STORAGE_KEY in self.storage(self.page) else stored, stored)
+        self.assertEqual(self.own_menu_names(), ['Late arrival', 'Other'])
+        self.assertEqual(self.page.locator('#type').input_value(), key)
+        self.assertEqual(self.editor_text(), ('Stored subject', 'Edited body'))
+        self.assertEqual(self.page.locator('#templateStatus').inner_text(), '')
+
+    def test_after_deleting_a_template_based_on_a_built_in_one_that_issue_type_is_selected(self):
+        self.seed_own_templates(self.based_on_builtin(1, 'Customised', 'custom'))
+        self.choose(f'own:{1:016x}')
+        self.answer_dialogs('')
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        self.page.locator('#deleteOwnTemplate').click()
+        builtin = self.page.evaluate('FLEX_CLAIMER_DATA.templates.custom')
+        self.assertEqual(self.own_menu_names(), [])
+        self.assertEqual(self.page.locator('#type').input_value(), 'custom')
+        self.assertEqual(self.page.locator('#typeButtonText').inner_text(), builtin['label'])
+        self.assertEqual(self.editor_text(), (builtin['subject'], builtin['body']))
+
+    def test_after_deleting_a_template_based_on_an_own_one_that_template_is_selected_with_its_text(self):
+        base = self.own_template(1, 'Base', 'Base subject', 'Base body')
+        self.seed_own_templates(base, self.based_on_own(2, 'Child', base))
+        self.choose(f'own:{2:016x}')
+        self.answer_dialogs('')
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        self.page.locator('#deleteOwnTemplate').click()
+        self.assertEqual(self.own_menu_names(), ['Base'])
+        self.assertEqual(self.page.locator('#type').input_value(), f'own:{1:016x}')
+        self.assertEqual(self.page.locator('#typeButtonText').inner_text(), 'Base')
+        self.assertEqual(self.editor_text(), ('Base subject', 'Base body'))
+
+    def test_after_deleting_a_template_whose_base_is_gone_the_first_issue_type_is_selected(self):
+        removed_type = {**self.own_template(1, 'Removed type'), 'base': {'key': 'removedIssueType', 'subject': 'Old subject', 'body': 'Old body'}}
+        missing_own = {**self.own_template(2, 'Missing own'), 'base': {'id': f'{9:016x}', 'subject': 'Old subject', 'body': 'Old body'}}
+        self.seed_own_templates(removed_type, missing_own)
+        self.open_link(self.page, URL)
+        first = self.page.locator('#type').input_value()
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        self.answer_dialogs('', '')
+        for number in [1, 2]:
+            with self.subTest(number=number):
+                self.choose(f'own:{number:016x}')
+                self.page.locator('#deleteOwnTemplate').click()
+                self.assertEqual(self.page.locator('#type').input_value(), first)
+
+    def test_the_templates_based_on_a_deleted_one_keep_their_text_and_lose_the_link_to_it(self):
+        base = self.own_template(1, 'Base', 'Base subject', 'Base body')
+        child = {**self.based_on_own(2, 'Child', base), 'subject': 'Child subject', 'body': 'Child body'}
+        other = self.based_on_builtin(3, 'Other', 'accountPause')
+        self.seed_own_templates(base, child, other)
+        self.choose(f'own:{1:016x}')
+        self.answer_dialogs('')
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        self.page.locator('#deleteOwnTemplate').click()
+        unbased = {name: value for name, value in child.items() if name != 'base'}
+        self.assertEqual(self.stored_own_templates(), [unbased, other])
+        self.choose(f'own:{2:016x}')
+        self.assertEqual(self.editor_text(), ('Child subject', 'Child body'))
+        self.assertIsNone(self.base_line())
+        self.assertIsNone(self.base_note())
+        self.choose(f'own:{3:016x}')
+        self.assertEqual(self.base_line(), 'Made from: ' + self.page.evaluate('FLEX_CLAIMER_DATA.templates.accountPause.label'))
+
+    def test_after_deleting_a_template_manual_email_edits_are_kept_with_the_update_from_template_notice(self):
+        self.seed_own_templates(self.own_template(1, 'Late arrival'))
+        self.choose(f'own:{1:016x}')
+        self.page.locator('#body').fill('My manual draft')
+        self.assertFalse(self.page.locator('#pendingNotice').is_visible())
+        self.answer_dialogs('')
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        self.page.locator('#deleteOwnTemplate').click()
+        self.assertEqual(self.page.locator('#body').input_value(), 'My manual draft')
+        self.assertEqual(self.page.locator('#draftBadge').inner_text(), 'Edited by you')
+        self.assertTrue(self.page.locator('#pendingNotice').is_visible())
+        self.page.locator('#regenerate').click()
+        self.assertNotEqual(self.page.locator('#body').input_value(), 'My manual draft')
+        self.assertFalse(self.page.locator('#pendingNotice').is_visible())
+
+    def test_deleting_a_template_tells_it_was_deleted_from_this_browser_in_either_language(self):
+        self.seed_own_templates(self.own_template(1, 'Late arrival'))
+        self.choose(f'own:{1:016x}')
+        self.answer_dialogs('')
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        self.page.locator('#deleteOwnTemplate').click()
+        status = self.page.locator('#templateStatus')
+        self.assertEqual(status.inner_text(), 'Template deleted from this browser.')
+        self.page.locator('#language').select_option('ru')
+        self.assertEqual(status.inner_text(), 'Шаблон удалён из этого браузера.')
+
+    def test_without_browser_storage_a_deleted_template_is_gone_for_this_page_only_and_comes_back_when_it_is_reopened(self):
+        self.seed_own_templates(self.own_template(1, 'Late arrival'))
+        self.page.add_init_script("Storage.prototype.setItem = () => { throw new DOMException('Full', 'QuotaExceededError'); };")
+        self.page.reload()
+        self.choose(f'own:{1:016x}')
+        self.answer_dialogs('')
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        self.page.locator('#deleteOwnTemplate').click()
+        self.assertEqual(self.own_menu_names(), [])
+        status = self.page.locator('#templateStatus')
+        self.assertEqual(status.inner_text(), 'Template deleted for this page only. Browser storage is unavailable, so it comes back when the page is reopened.')
+        self.page.locator('#language').select_option('ru')
+        self.assertEqual(status.inner_text(), 'Шаблон удалён только для этой страницы. Браузер не разрешил сохранение, поэтому шаблон вернётся, когда страница откроется снова.')
+        self.open_link(self.page, URL)
+        self.assertEqual(self.own_menu_names(), ['Late arrival'])
+
+    def test_deleting_works_while_the_template_text_fails_the_check(self):
+        self.seed_own_templates(self.own_template(1, 'Late arrival'))
+        self.choose(f'own:{1:016x}')
+        self.page.locator('#templateEditor').evaluate('el => { el.open = true; }')
+        self.page.locator('#templateBody').fill('Hello {{#if station}}')
+        self.assertTrue(self.page.locator('#saveOwnTemplate').is_disabled())
+        delete = self.page.locator('#deleteOwnTemplate')
+        self.assertTrue(delete.is_enabled())
+        self.answer_dialogs('')
+        delete.click()
+        self.assertEqual(self.stored_own_templates(), [])
+        self.assertEqual(self.own_menu_names(), [])
 
     def test_save_as_a_separate_template_on_a_link_template_is_based_on_the_shipped_text_of_its_issue_type(self):
         builtin = self.page.evaluate('FLEX_CLAIMER_DATA.templates.custom')

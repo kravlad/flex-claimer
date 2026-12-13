@@ -2,7 +2,8 @@
 // following the WAI-ARIA menu button pattern. A submenu flies out to the right where it fits and expands inline
 // below its group otherwise (narrow screens). Labels built from the tree carry data-i18n, so the page's translation
 // code updates them; leaves added later through setItems do not (their labels are shown as given). A group without
-// leaves does not open.
+// leaves does not open. A leaf is either selectable (a radio item that sets the input) or an action (a plain menu
+// item that only reports its key to onAction); both move, hover and activate the same way.
 (root => {
   'use strict';
 
@@ -20,11 +21,14 @@
   }
 
   // container: element to render into. input: the field holding the selected key; it gets a "change" event on
-  // selection. labelId: id of the visible field label. tree: [{id?, label, items: [{key, label}]} | {key, label}];
-  // a group's optional id names it for setItems. Returns {sync, setItems, firstKey}: firstKey is the key of the
-  // first leaf of the tree as built; setItems(id, items) replaces the leaves of the group with that id by
-  // items [{key, label}] with untranslated labels and marks the selection again.
-  function create({container, input, labelId, tree}) {
+  // selection. labelId: id of the visible field label. tree: [{id?, label, items: [leaf]} | leaf], where a leaf is
+  // {key, label} or an action {key, label, action: true}; a group's optional id names it for setItems.
+  // onAction(key): called when an action leaf is activated (click, Enter or Space); the menu closes, and the input
+  // and the selection do not change. Returns {sync, setItems, firstKey}: firstKey is the key of the first
+  // selectable leaf of the tree as built; setItems(id, items) replaces the leaves of the group with that id added
+  // by an earlier setItems by items [{key, label}] with untranslated labels, after the group's leaves from the
+  // tree, and marks the selection again.
+  function create({container, input, labelId, tree, onAction}) {
     const button = element('button', {type: 'button', id: 'typeButton', class: 'type-button', 'aria-haspopup': 'menu',
       'aria-expanded': 'false', 'aria-controls': 'typeMenuList', 'aria-labelledby': `${labelId} typeButtonText`});
     button.append(element('span', {id: 'typeButtonText', class: 'type-button-text'}), element('span', {class: 'type-caret', 'aria-hidden': 'true'}, '▾'));
@@ -32,6 +36,7 @@
     const menu = element('ul', {role: 'menu', id: 'typeMenuList', class: 'menu', 'aria-labelledby': labelId});
     menu.hidden = true;
     const groupButtons = [];
+    // Group id → {submenu, treeItems}: treeItems are the list items of the group's leaves from the tree.
     const submenusById = new Map();
     tree.forEach((node, index) => {
       const item = element('li', {role: 'none'});
@@ -41,8 +46,9 @@
         groupButton.append(labelSpan(node.label), element('span', {class: 'menu-arrow', 'aria-hidden': 'true'}, '›'));
         const submenu = element('ul', {role: 'menu', class: 'menu submenu', 'aria-labelledby': groupButton.id});
         submenu.hidden = true;
-        for (const leaf of node.items) submenu.append(leafItem(leaf));
-        if (node.id !== undefined) submenusById.set(node.id, submenu);
+        const treeItems = node.items.map(leaf => leafItem(leaf));
+        submenu.append(...treeItems);
+        if (node.id !== undefined) submenusById.set(node.id, {submenu, treeItems});
         item.append(groupButton, submenu);
         groupButtons.push(groupButton);
       } else {
@@ -53,20 +59,23 @@
     container.append(button, menu);
     const firstKey = menu.querySelector('.menu-item').dataset.key;
 
-    // Builds the list item of one selectable leaf; translated selects whether its label carries data-i18n.
-    function leafItem({key, label}, translated = true) {
+    // Builds the list item of one leaf; translated selects whether its label carries data-i18n. An action leaf is
+    // a plain menu item without the menu-item class, so selection marks and firstKey skip it.
+    function leafItem({key, label, action}, translated = true) {
       const item = element('li', {role: 'none'});
-      const leaf = element('button', {type: 'button', role: 'menuitemradio', class: 'menu-entry menu-item', 'aria-checked': 'false',
-        'data-key': key, tabindex: '-1'});
+      const leaf = action ? element('button', {type: 'button', role: 'menuitem', class: 'menu-entry menu-action', 'data-key': key, tabindex: '-1'}) :
+        element('button', {type: 'button', role: 'menuitemradio', class: 'menu-entry menu-item', 'aria-checked': 'false',
+          'data-key': key, tabindex: '-1'});
       leaf.append(labelSpan(label, translated));
       item.append(leaf);
       return item;
     }
 
-    // Replaces the leaves of the group named id; selection, keyboard, hover and click find leaves in the DOM, so
-    // they work for these leaves too.
+    // Replaces the leaves of the group named id that an earlier call added, keeping its tree leaves first;
+    // selection, keyboard, hover and click find leaves in the DOM, so they work for these leaves too.
     function setItems(id, items) {
-      submenusById.get(id).replaceChildren(...items.map(leaf => leafItem(leaf, false)));
+      const {submenu, treeItems} = submenusById.get(id);
+      submenu.replaceChildren(...treeItems, ...items.map(leaf => leafItem(leaf, false)));
       sync();
     }
 
@@ -145,6 +154,9 @@
         const open = entry.getAttribute('aria-expanded') === 'true';
         if (open) closeSubmenu(entry);
         else openSubmenu(entry, event.detail === 0); // detail 0: activated by keyboard, so move focus into it
+      } else if (entry.classList.contains('menu-action')) {
+        closeMenu(true);
+        onAction(entry.dataset.key);
       } else {
         select(entry.dataset.key);
       }

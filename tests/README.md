@@ -23,8 +23,10 @@ JSON and text formatting), the own templates module tests
 (`own-templates.test.mjs`: menu keys and ids, names compared without case, the
 alphabetical order, reading stored own templates and their bases (invalid entries
 and bases are dropped), name checks (the length counts characters as the user sees
-them), and saving, replacing (a template replaced from itself keeps its base) and
-overwriting a template), and the template choice module tests
+them), saving, replacing (a template replaced from itself keeps its base) and
+overwriting a template, renaming and removing one (templates based on a removed one
+lose their base), and following the base: its current text, the base note with its
+hidden text, and taking the base text again), and the template choice module tests
 (`template-choice.test.mjs`: the template text, trimming and comparing it, and what a
 type menu key stands for: the share link's, the own or the built-in template and the
 base a template saved from it gets), without installing npm dependencies.
@@ -43,7 +45,7 @@ python3 tests/optional-fields.browser.py
 
 The browser suite loads the built HTML through a local Playwright route; it needs
 no server or external network access. Each test gets fresh browser storage. It
-checks default templates, the "My templates" group and its order, live template editing (manual email edits kept, invalid text keeping the last valid email and disabling the save buttons), Discard edits, Save as a separate template and Save, the name rules and the replace question, own templates across reloads and without browser storage, stored per-type replacements ignored and dropped, the machine view without a template using the first type's built-in template, conditions and
+checks default templates, the "My templates" group and its order, "New template…" and its dialog (the base choices and their preselection, creating from a built-in, an own or a blank base, the name rules, Cancel and Escape), the "Made from" line, "Use base template text", the base note and Hide, bases gone on load, renaming and deleting own templates (the confirmation, the templates that lose their base, the selection afterwards and manual email edits kept), live template editing (manual email edits kept, invalid text keeping the last valid email and disabling the save buttons), Discard edits, Save as a separate template and Save, the name rules and the replace question, own templates across reloads and without browser storage, stored per-type replacements ignored and dropped, the machine view without a template using the first type's built-in template, conditions and
 comments, required field validation, custom text fields, defaults and manual
 input priority (including cleared fields), the copy menu (its icon toggle with a
 translated name and tooltip, the More group: collapsed on every opening, its
