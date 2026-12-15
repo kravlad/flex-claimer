@@ -52,3 +52,11 @@ date in the subject or the body and is unchanged.
 ## Suggested skills
 
 `code-review`, `review-feedback`, `code-quality`.
+
+## Review
+- Branch: `fix/template-body-date`
+- Fixed point: `28dfc02`
+- Reviewed commit: `a53060b`
+- Fix decision: Fix all confirmed findings (6 confirmed, none rejected), plus the
+  `blockStart` hint in the template editor approved during the fixes
+- Fix commits: `54e3219`
