@@ -1,8 +1,9 @@
 // Share link encoding: the page's draft travels in the URL fragment as compressed JSON. The module also
 // builds and formats the machine view of an agent link from the email a link carries.
 // Pure data in and out; every web API is read from root at call time so tests can withhold it.
-// Field formats come from root.FlexTemplating and own template ids are checked by root.FlexOwnTemplates.isId, both
-// read at call time, so templating.js and own-templates.js load first.
+// Field formats come from root.FlexTemplating, serialized email models are checked by root.FlexEmailModel and own
+// template ids by root.FlexOwnTemplates.isId, all read at call time, so templating.js, email-model.js and
+// own-templates.js load first.
 (root => {
   'use strict';
 
@@ -36,10 +37,10 @@
     return ifNamed(text, name, trimmed => text.split('{{name}}').join(trimmed));
   }
 
-  // replaceName and fillName for every literal text of a serialized email model (see FlexTemplating.checkModel),
+  // replaceName and fillName for every literal text of a serialized email model (see FlexEmailModel.checkModel),
   // hidden branches included; its bound values carry no text, so the receiver's own name fills them.
-  const replaceModelName = (model, name) => root.FlexTemplating.mapModelText(model, text => replaceName(text, name));
-  const fillModelName = (model, name) => root.FlexTemplating.mapModelText(model, text => fillName(text, name));
+  const replaceModelName = (model, name) => root.FlexEmailModel.mapModelText(model, text => replaceName(text, name));
+  const fillModelName = (model, name) => root.FlexEmailModel.mapModelText(model, text => fillName(text, name));
 
   // Runs bytes through a CompressionStream or DecompressionStream and collects the output.
   // Rejects when the stream fails, e.g. on cut or corrupt deflate data.
@@ -138,7 +139,7 @@
       },
     },
     // The subject and body as the sender edited them by hand, and the serialized email model they came from (model,
-    // see FlexTemplating.checkModel), which links made before bound values lack. A model that fails its check is
+    // see FlexEmailModel.checkModel), which links made before bound values lack. A model that fails its check is
     // dropped on its own with a boundValues problem: the manual edits then open as text.
     edits: {
       label: 'manual edits',
@@ -146,7 +147,7 @@
         if (!isObject(value) || !isString(value.subject) || !isString(value.body)) return undefined;
         const edits = {subject: value.subject, body: value.body};
         if (!Object.hasOwn(value, 'model')) return edits;
-        const model = root.FlexTemplating.checkModel(value.model);
+        const model = root.FlexEmailModel.checkModel(value.model);
         if (model) edits.model = model;
         else problems.push({part: 'boundValues'});
         return edits;

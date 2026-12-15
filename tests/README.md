@@ -9,19 +9,23 @@ node --test
 This runs the template rendering, field visibility, required field detection,
 and default value syntax/validation tests using the
 vendored Handlebars library, the email generation tests (`template-email.test.mjs`:
-date and time wording, the block, hidden fields, custom fields and the appended
-station, details and sign-off), the email model tests (`email-model.test.mjs`: a model
+date and time wording, the block, hidden fields, custom fields, line breaks of a value written
+as spaces in the subject, and the appended station, details and sign-off), the email model
+tests (`email-model.test.mjs`, loading `src/email-model.js`: a model
 without manual edits reads as the generated email for every built-in template, bound values
 following field changes after manual edits in, at the edge of and across values, conditional
 paragraphs (both branches, edits kept while hidden, edits across their edge, values inside
-them), the added lines, the comma before an empty start, the block, trimming, the subject,
-every edit of the built-in templates reading exactly as typed, serialized models (restored,
-checked and their text mapped), plain text models and the edit range of an input), the leftover template variable tests
+them, text typed at the trimmed start or end of the body staying outside the paragraph next
+to it), the added lines, the comma before an empty start, the block, trimming, the subject (a
+value with line breaks read as one line), an edit that changes nothing, every edit of the
+built-in templates reading exactly as typed, serialized models (restored, checked, their text
+mapped, and manual text that hides the whitespace before or after it), plain text models and
+the edit range of an input), the leftover template variable tests
 (`template-variables.test.mjs`), the UI text tests of the build's translation check
 (`ui-strings.test.mjs`: the texts found by parsing the page's HTML and scripts, so comments, strings and character references are handled correctly), and the share link module tests
 (`share-link.test.mjs`: fingerprints, name placeholders (whole words only, also in the text of
 the bound values of manual edits), manual edits with and without their bound values (damaged
-bound values dropped on their own),
+bound values dropped on their own, manual text that hides the whitespace before or after it),
 compressed and uncompressed encoding, versions, damaged and partially valid links
 (a name field is dropped silently), an own template's name and id (the name kept
 trimmed; a damaged name, or an id that is not valid or comes without a name, drops
@@ -72,9 +76,11 @@ no server or external network access. Each test gets fresh browser storage. It
 checks default templates, the "My templates" group and its order, "New template…" and its dialog (the base choices and their preselection, creating from a built-in, an own or a blank base, the name rules, Cancel and Escape), the "Made from" line, "Use base template text", the base note and Hide, bases gone on load, renaming and deleting own templates (the confirmation, the templates that lose their base, the selection afterwards and manual email edits kept), live template editing (manual email edits kept, invalid text keeping the last valid email and disabling the save buttons), Discard edits, Save as a separate template and Save, the name rules and the replace question (naming the templates based on the replaced one, which then follow the new text), own templates across reloads and without browser storage, stored per-type replacements ignored and dropped, the machine view without a template using the first type's built-in template, conditions and
 comments, required field validation, custom text fields, defaults and manual
 input priority (including cleared fields), bound values of an edited email following field
-changes (a retyped value unbound, a conditional paragraph coming back with its manual edits),
+changes (a retyped value unbound, a conditional paragraph coming back with its manual edits,
+the browser's undo counted as a manual edit),
 "Update from template" next to the badge while the email has manual edits, the template change
-notice and its error, manual edits of a link without bound values keeping the details notice,
+notice and its error, manual edits of a link without bound values keeping the details notice
+on a field change and naming the template after a template change,
 a share link carrying bound values to a recipient whose field change updates the sender's edited
 email, damaged bound values in a link, the copy menu (its icon toggle with a
 translated name and tooltip, the More group: collapsed on every opening, its

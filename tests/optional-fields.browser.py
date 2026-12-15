@@ -783,6 +783,18 @@ class OptionalFieldsTests(unittest.TestCase):
         self.assertEqual(self.page.locator('#draftBadge').inner_text(), 'Edited by you')
         self.assertFalse(self.page.locator('#pendingNotice').is_visible())
 
+    def test_undoing_a_manual_edit_with_the_browser_undo_counts_as_a_manual_edit_and_keeps_the_date_bound(self):
+        self.apply_template('Late {{date}}', 'On {{date}}.')
+        self.type_over('body', 'On', 'Since')
+        # Each typed key is its own undo step: five undos take "Since" back to "On".
+        for _ in range(len('Since')):
+            self.page.keyboard.press('Control+z')
+        self.assertEqual(self.page.locator('#body').input_value(), 'On October 1, 2026.\n\nThank you,')
+        self.assertEqual(self.page.locator('#draftBadge').inner_text(), 'Edited by you')
+        self.assertTrue(self.page.locator('#resetEdits').is_visible())
+        self.page.locator('#date').fill('2026-10-02')
+        self.assertEqual(self.page.locator('#body').input_value(), 'On October 2, 2026.\n\nThank you,')
+
     def test_a_value_retyped_in_the_email_keeps_the_drivers_text_while_its_other_values_follow_the_field(self):
         self.apply_template('Late {{date}}', 'From {{date}} on.')
         self.type_over('body', 'October 1, 2026', 'Oct 1')
@@ -848,6 +860,21 @@ class OptionalFieldsTests(unittest.TestCase):
         page.locator('#createEmail').click()
         self.assertEqual(page.locator('#error').inner_text(), 'The details have changed. Select “Update from template”, then review the email.')
         self.assertTrue(page.locator('#resetEdits').is_visible())
+
+    def test_a_template_change_of_a_link_without_bound_values_names_the_template_even_after_a_field_change(self):
+        page = self.new_page()
+        self.open_link(page, self.make_link({'template': {'key': 'custom', 'subject': 'Late {{date}}', 'body': 'On {{date}}.'},
+                                             'edits': {'subject': 'Late', 'body': 'Old draft'}}))
+        expect(page.locator('#body')).to_have_value('Old draft')
+        self.open_editor(page)
+        page.locator('#templateBody').fill('Bye {{date}}.')
+        self.assertEqual(page.locator('#pendingNotice span').inner_text(),
+                         'The template has changed. Update the email to use it. This will replace your manual edits.')
+        page.locator('#date').fill('2026-10-02')
+        self.assertEqual(page.locator('#pendingNotice span').inner_text(),
+                         'The template has changed. Update the email to use it. This will replace your manual edits.')
+        page.locator('#createEmail').click()
+        self.assertEqual(page.locator('#error').inner_text(), 'The template has changed. Select “Update from template”, then review the email.')
 
     def test_a_share_link_carries_the_bound_values_so_the_recipients_field_change_updates_the_senders_edited_email(self):
         self.apply_template('Late {{date}}', 'Hello.\n\n{{#unless start}}\nNo start time.\n{{/unless}}\nOn {{date}}, {{name}}.')

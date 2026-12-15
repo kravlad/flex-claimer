@@ -100,7 +100,8 @@ after such a manual edit, and your manual edits stay. Change the date, and the
 date in the email changes while the rest of your wording stays as you typed it.
 Each reference of a field is its own bound value; `{{block}}` follows the date,
 the start and the end, and the comma before an empty start time comes and goes
-with the start time.
+with the start time. The subject is one line: a value with line breaks (such as
+several lines of details) reads in the subject with a space for each line break.
 
 A manual edit of a bound value itself unbinds that part: your text stays and the
 field no longer changes it, while the field's other bound values keep following
@@ -109,8 +110,11 @@ the value stays bound; an edit that covers several bound values unbinds each of
 them, and a bound value you delete stays deleted. Your edits inside a conditional
 paragraph disappear and come back with the paragraph; an edit across its edge
 unbinds the paragraph, which then keeps the text you gave it. Text typed at the
-very end of a conditional paragraph that ends the template's body goes into that
-paragraph.
+very end of a conditional paragraph that ends the template's body stays your own
+text after that paragraph: when the paragraph hides, your text stays and
+continues the line before it. Text typed at the very start of the body, before a
+conditional paragraph that starts it, stays your own text before that paragraph:
+when the paragraph hides, your text stays and continues on the line that follows.
 
 A change of the template itself (another issue type or own template, an edit in
 the template editor, "Discard edits", "Use base template text", saving or

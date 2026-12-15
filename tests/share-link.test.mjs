@@ -8,11 +8,11 @@ import test from 'node:test';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 // Loads the module into its own realm with only the given web APIs, after the scripts the page loads
-// before it (the field formats come from templating.js).
+// before it (the field formats come from templating.js, the model checks from email-model.js).
 function load(apis) {
   const context = vm.createContext({...apis});
   context.window = context;
-  for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/own-templates.js', 'src/share-link.js']) {
+  for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/email-model.js', 'src/own-templates.js', 'src/share-link.js']) {
     vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, {filename: file});
   }
   return context.FlexShareLink;
@@ -94,7 +94,7 @@ test('an own template travels under the key of the built-in "Other issue" type',
   assert.equal(shareLink.ownTemplateKey, 'custom');
 });
 
-// A serialized email model (see FlexTemplating.checkModel) with a condition, a value and manual text.
+// A serialized email model (see FlexEmailModel.checkModel) with a condition, a value and manual text.
 const boundModel = {
   fields: ['date', 'start'],
   subject: [{t: 'Late '}, {v: 'date'}, {if: 'start', then: [{v: 'start', p: ', '}], else: [{m: 'no start, {{name}}'}]}],
@@ -108,6 +108,10 @@ const parts = [
   ['fields with standard and custom keys', {fields: {date: '2026-10-01', start: '09:00', end: '', station: 'DXX1', details: 'Gate 3', route_id: 'R7'}}],
   ['manual edits of the subject and body', {edits: {subject: 'Late today', body: 'Sorry, {{name}}'}}],
   ['manual edits with their bound values', {edits: {subject: 'Late October 1, 2026', body: 'Sorry\n\nThanks,', model: boundModel}}],
+  ['manual text that hides the whitespace before it', {edits: {subject: 'Late October 1, 2026', body: 'Hi. Sorry\n\nThanks,',
+    model: {...boundModel, body: [{t: 'Hi.\n'}, {unless: 'start', then: [{t: 'No start.\n'}], else: []}, {m: ' Sorry', h: true}]}}}],
+  ['manual text that hides the whitespace after it', {edits: {subject: 'Late October 1, 2026', body: 'Note: Started.\nHi.\n\nThanks,',
+    model: {...boundModel, body: [{m: 'Note: ', a: true}, {if: 'start', then: [{t: '\n'}, {t: 'Started.\n'}], else: []}, {t: '\nHi.'}]}}}],
   ['recipients', {recipients: {support: true, jeff: false, custom: true, address: 'lead@example.com'}}],
   ['the generated email', {email: {to: ['support@example.com', 'lead@example.com'], subject: 'Late', body: 'Hi'}}],
   ['Cyrillic and emoji text', {email: {to: ['support@example.com'], subject: 'Опоздание 🚚', body: 'Привет, {{name}} 👋'}}],
