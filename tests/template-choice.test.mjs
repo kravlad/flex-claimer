@@ -1,19 +1,11 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import vm from 'node:vm';
-import {fileURLToPath} from 'node:url';
 import test from 'node:test';
+import {loadScripts} from './helpers/load-scripts.mjs';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
 // Loads the module into its own realm after the scripts the page loads before it (own template keys come
 // from own-templates.js, which needs templating.js).
 function load() {
-  const context = vm.createContext({});
-  context.window = context;
-  for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/own-templates.js', 'src/template-choice.js']) {
-    vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, {filename: file});
-  }
+  const context = loadScripts(['vendor/handlebars.min.js', 'src/templating.js', 'src/own-templates.js', 'src/template-choice.js']);
   return context.FlexTemplateChoice;
 }
 

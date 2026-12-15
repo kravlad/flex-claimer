@@ -1,16 +1,8 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import vm from 'node:vm';
-import {fileURLToPath} from 'node:url';
 import test from 'node:test';
+import {loadScripts} from './helpers/load-scripts.mjs';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
-const context = vm.createContext({});
-context.window = context;
-for (const file of ['vendor/handlebars.min.js', 'src/templating.js']) {
-  vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, {filename: file});
-}
+const context = loadScripts(['vendor/handlebars.min.js', 'src/templating.js']);
 const templating = context.FlexTemplating;
 const validDefaults = [
   ['weekday', 'Monday morning', '{{weekday "Monday morning"}}', false],
@@ -39,6 +31,7 @@ for (const [key, value, source, required] of validDefaults) {
 for (const source of [
   '{{weekday Monday}}', '{{weekday 123}}', '{{weekday "Monday" "Tuesday"}}', '{{weekday default="Monday"}}',
   '{{block "Monday"}}', '{{req:block "Monday"}}',
+  '{{blockStart "Monday"}}', '{{req:blockStart "Monday"}}',
   '{{date "2026-02-30"}}', '{{date "2025-02-29"}}', '{{date "2026-13-01"}}', '{{date "0000-01-01"}}', '{{date "2026-1-1"}}',
   '{{start "24:00"}}', '{{start "9:00"}}', '{{end "12:60"}}', '{{end "09:00:01"}}',
 ]) {
@@ -85,6 +78,6 @@ test('validDefault judges a field value by the field formats', () => {
   for (const [key, value, valid] of [
     ['date', '', true], ['date', '2024-02-29', true], ['date', '2026-02-30', false], ['date', '0000-01-01', false],
     ['start', '00:00', true], ['end', '23:59', true], ['start', '24:00', false], ['end', '9:00', false],
-    ['station', 'anything', true], ['weekday', '', true], ['block', '', false],
+    ['station', 'anything', true], ['weekday', '', true], ['block', '', false], ['blockStart', '', false], ['blockStart', 'October 1, 2026', false],
   ]) assert.equal(templating.validDefault(key, value), valid, `${key} ${JSON.stringify(value)}`);
 });
