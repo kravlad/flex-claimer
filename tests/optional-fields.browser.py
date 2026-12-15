@@ -764,6 +764,122 @@ class OptionalFieldsTests(unittest.TestCase):
         self.assertIn('Hello from DAX5.', self.page.locator('#body').input_value())
         self.assertFalse(self.page.locator('#pendingNotice').is_visible())
 
+    def type_over(self, part, find, text, page=None):
+        """Selects the first occurrence of find in the subject or body (part is its id) and types text over it with
+        the keyboard, as the driver edits the email."""
+        page = page or self.page
+        field = page.locator(f'#{part}')
+        start = field.input_value().index(find)
+        field.evaluate('(el, [start, end]) => { el.focus(); el.setSelectionRange(start, end); }', [start, start + len(find)])
+        page.keyboard.type(text)
+
+    def test_a_field_change_updates_an_edited_email_and_keeps_the_manual_edits(self):
+        self.apply_template('Late {{date}}', 'Hello.\n\nOn {{date}} I was late.')
+        self.type_over('body', 'Hello.', 'Hi team,')
+        self.type_over('subject', 'Late', 'Very late')
+        self.page.locator('#date').fill('2026-10-02')
+        self.assertEqual(self.page.locator('#subject').input_value(), 'Very late October 2, 2026')
+        self.assertEqual(self.page.locator('#body').input_value(), 'Hi team,\n\nOn October 2, 2026 I was late.\n\nThank you,')
+        self.assertEqual(self.page.locator('#draftBadge').inner_text(), 'Edited by you')
+        self.assertFalse(self.page.locator('#pendingNotice').is_visible())
+
+    def test_a_value_retyped_in_the_email_keeps_the_drivers_text_while_its_other_values_follow_the_field(self):
+        self.apply_template('Late {{date}}', 'From {{date}} on.')
+        self.type_over('body', 'October 1, 2026', 'Oct 1')
+        self.page.locator('#date').fill('2026-10-02')
+        self.assertEqual(self.page.locator('#subject').input_value(), 'Late October 2, 2026')
+        self.assertEqual(self.page.locator('#body').input_value(), 'From Oct 1 on.\n\nThank you,')
+
+    def test_a_conditional_paragraph_comes_back_with_its_manual_edits(self):
+        self.apply_template('Late', 'Hi.\n\n{{#unless start}}\nI do not know the start time.\n{{/unless}}\nBye.')
+        self.type_over('body', 'the start time', 'when it started')
+        self.page.locator('#start').fill('09:00')
+        self.assertEqual(self.page.locator('#body').input_value(), 'Hi.\n\nBye.\n\nThank you,')
+        self.page.locator('#start').fill('')
+        self.assertEqual(self.page.locator('#body').input_value(), 'Hi.\n\nI do not know when it started.\nBye.\n\nThank you,')
+
+    def test_update_from_template_shows_next_to_the_badge_while_the_email_has_manual_edits_and_drops_them(self):
+        self.apply_template('Late {{date}}', 'On {{date}}.')
+        button = self.page.locator('#resetEdits')
+        self.assertFalse(button.is_visible())
+        self.type_over('body', 'On', 'Since')
+        self.assertTrue(button.is_visible())
+        self.assertEqual(button.inner_text(), 'Update from template')
+        self.page.locator('#language').select_option('ru')
+        self.assertEqual(button.inner_text(), 'Обновить из шаблона')
+        self.page.locator('#language').select_option('en')
+        button.click()
+        self.assertEqual(self.page.locator('#body').input_value(), 'On October 1, 2026.\n\nThank you,')
+        self.assertEqual(self.page.locator('#draftBadge').inner_text(), 'Template')
+        self.assertFalse(button.is_visible())
+        self.page.locator('#date').fill('2026-10-02')
+        self.assertEqual(self.page.locator('#body').input_value(), 'On October 2, 2026.\n\nThank you,')
+
+    def test_a_template_change_keeps_the_edited_email_following_its_fields_and_names_the_template_in_its_notice(self):
+        self.apply_template('Late {{date}}', 'On {{date}}.')
+        self.type_over('body', 'On', 'Since')
+        self.page.locator('#templateBody').fill('Bye {{date}}.')
+        self.assertEqual(self.page.locator('#pendingNotice span').inner_text(),
+                         'The template has changed. Update the email to use it. This will replace your manual edits.')
+        self.page.locator('#date').fill('2026-10-02')
+        self.assertEqual(self.page.locator('#body').input_value(), 'Since October 2, 2026.\n\nThank you,')
+        self.assertTrue(self.page.locator('#pendingNotice').is_visible())
+        self.page.locator('#createEmail').click()
+        self.assertEqual(self.page.locator('#error').inner_text(), 'The template has changed. Select “Update from template”, then review the email.')
+        self.assertIsNone(self.mailto())
+        self.page.locator('#language').select_option('ru')
+        self.assertEqual(self.page.locator('#pendingNotice span').inner_text(),
+                         'Шаблон изменился. Обнови письмо, чтобы применить его. Твои правки при этом будут заменены.')
+        self.page.locator('#language').select_option('en')
+        self.page.locator('#regenerate').click()
+        self.assertEqual(self.page.locator('#body').input_value(), 'Bye October 2, 2026.\n\nThank you,')
+        self.assertFalse(self.page.locator('#pendingNotice').is_visible())
+
+    def test_manual_edits_of_a_link_without_bound_values_still_show_the_details_notice_on_a_field_change(self):
+        page = self.new_page()
+        self.open_link(page, self.make_link({'template': {'key': 'custom', 'subject': 'Late {{date}}', 'body': 'On {{date}}.'},
+                                             'edits': {'subject': 'Late', 'body': 'Old draft'}}))
+        expect(page.locator('#body')).to_have_value('Old draft')
+        page.locator('#date').fill('2026-10-02')
+        self.assertEqual(page.locator('#body').input_value(), 'Old draft')
+        self.assertTrue(page.locator('#pendingNotice').is_visible())
+        self.assertEqual(page.locator('#pendingNotice span').inner_text(),
+                         'The block details have changed. Update the email to use them. This will replace your manual edits.')
+        page.locator('#createEmail').click()
+        self.assertEqual(page.locator('#error').inner_text(), 'The details have changed. Select “Update from template”, then review the email.')
+        self.assertTrue(page.locator('#resetEdits').is_visible())
+
+    def test_a_share_link_carries_the_bound_values_so_the_recipients_field_change_updates_the_senders_edited_email(self):
+        self.apply_template('Late {{date}}', 'Hello.\n\n{{#unless start}}\nNo start time.\n{{/unless}}\nOn {{date}}, {{name}}.')
+        self.page.locator('#name').fill('Sender Person')
+        self.page.locator('#name').blur()
+        self.type_over('body', 'Hello.', 'Hi, Sender Person here.')
+        self.type_over('body', 'No start', 'No start known')
+        self.page.locator('#start').fill('09:00')
+        decoded = self.address_link(self.page, lambda decoded: 'model' in decoded['state'].get('edits', {}))
+        self.assertNotIn('Sender Person', json.dumps(decoded['state'], ensure_ascii=False))
+        self.assertEqual(decoded['problems'], [])
+
+        page = self.new_page({'name': 'Receiver Person'})
+        self.open_link(page, self.page.evaluate('location.href'))
+        expect(page.locator('#body')).to_have_value('Hi, Receiver Person here.\n\nOn October 1, 2026, Receiver Person.')
+        self.assertEqual(page.locator('#draftBadge').inner_text(), 'Edited by you')
+        page.locator('#date').fill('2026-10-02')
+        page.locator('#start').fill('')
+        self.assertEqual(page.locator('#body').input_value(),
+                         'Hi, Receiver Person here.\n\nNo start known time.\nOn October 2, 2026, Receiver Person.')
+        self.assertEqual(page.locator('#subject').input_value(), 'Late October 2, 2026')
+        self.assertFalse(page.locator('#pendingNotice').is_visible())
+
+    def test_a_link_with_damaged_bound_values_opens_its_manual_edits_as_text_and_names_them_as_not_restored(self):
+        page = self.new_page()
+        self.open_link(page, self.make_link({'template': {'key': 'custom', 'subject': 'Late {{date}}', 'body': 'On {{date}}.'},
+                                             'edits': {'subject': 'Late', 'body': 'Linked draft', 'model': {'fields': 'date'}}}))
+        expect(page.locator('#linkNotice')).to_have_text('Some parts of this link could not be restored: bound values')
+        self.assertEqual(page.locator('#body').input_value(), 'Linked draft')
+        page.locator('#language').select_option('ru')
+        self.assertEqual(page.locator('#linkNotice').inner_text(), 'Не удалось восстановить часть ссылки: связанные значения')
+
     def test_a_failing_template_keeps_the_last_valid_email_and_shows_the_error_until_fixed(self):
         self.page.locator('#templateSubject').fill('Station {{station}}')
         self.page.locator('#templateBody').fill('Hello from {{station}}.')
@@ -2010,10 +2126,12 @@ class OptionalFieldsTests(unittest.TestCase):
         self.assertEqual(self.page.locator('#subject').input_value(), 'Request October 1, 2026')
         self.page.locator('#body').fill('Manual draft')
         self.page.locator('#date').fill('2026-10-02')
-        self.assertTrue(self.page.locator('#pendingNotice').is_visible())
-        self.page.locator('#regenerate').click()
+        self.assertFalse(self.page.locator('#pendingNotice').is_visible())
         self.assertEqual(self.page.locator('#start').input_value(), '')
         self.assertEqual(self.page.locator('#subject').input_value(), 'Request October 2, 2026')
+        self.assertEqual(self.page.locator('#body').input_value(), 'Manual draft')
+        self.page.locator('#start').fill('10:30')
+        self.assertEqual(self.page.locator('#subject').input_value(), 'Request October 2, 2026, 10:30 AM')
 
     def test_copy_one_line_produces_a_json_string_without_changing_the_draft(self):
         self.page.evaluate('''Object.defineProperty(navigator, 'clipboard', {
@@ -2227,10 +2345,10 @@ class OptionalFieldsTests(unittest.TestCase):
             """Clear the required date."""
             self.page.locator('#date').fill('')
 
-        def details_changed_after_edit():
-            """Hand-edit the body, then change a detail so the email is out of date."""
+        def template_changed_after_edit():
+            """Hand-edit the body, then choose another template so the email is out of date."""
             self.page.locator('#body').fill('Edited by hand')
-            self.page.locator('#date').fill('2026-10-02')
+            self.choose('accountPause')
             self.assertTrue(self.page.locator('#pendingNotice').is_visible())
 
         def empty_body():
@@ -2247,7 +2365,7 @@ class OptionalFieldsTests(unittest.TestCase):
 
         cases = [
             (missing_date, 'Check the highlighted fields, then select “Create email”.'),
-            (details_changed_after_edit, 'The details have changed. Select “Update from template”, then review the email.'),
+            (template_changed_after_edit, 'The template has changed. Select “Update from template”, then review the email.'),
             (empty_body, 'Enter an email subject and body.'),
             (empty_subject, 'Enter an email subject and body.'),
             (remaining_variable, 'The email still contains template variables. Replace them with actual values.'),
@@ -2561,7 +2679,6 @@ class OptionalFieldsTests(unittest.TestCase):
         });''')
         self.page.locator('#body').fill('Manual draft')
         self.page.locator('#date').fill('')
-        self.assertTrue(self.page.locator('#pendingNotice').is_visible())
         self.assertEqual(self.page.locator('#copyShareLink').count(), 1)
         self.copy_action('copyShareLink')
         self.page.wait_for_function('window.testCopied !== undefined')
@@ -2574,7 +2691,6 @@ class OptionalFieldsTests(unittest.TestCase):
         self.assertEqual(self.page.locator('#actionStatus').inner_text(),
                          'Share link copied. It contains the data you entered, so share it only with people you trust.')
         self.assertEqual(self.page.locator('#error').inner_text(), '')
-        self.assertTrue(self.page.locator('#pendingNotice').is_visible())
 
     def test_copied_links_keep_only_their_own_view_from_the_page_query(self):
         page = self.new_page()
@@ -2616,10 +2732,17 @@ class OptionalFieldsTests(unittest.TestCase):
         return decoded
 
     def assert_address_state(self, expected, page=None):
-        """Asserts the address bar's share link decodes to expected, once the page's pending encode has finished."""
+        """Asserts the address bar's share link decodes to expected, once the page's pending encode has finished. The
+        manual edits of the link also carry the bound values of the email (model), which expected leaves out."""
         page = page or self.page
-        decoded = self.address_link(page, lambda decoded: decoded['state'] == expected)
-        self.assertEqual(decoded, {'state': expected, 'problems': []})
+
+        def without_model(state):
+            edits = state.get('edits')
+            return {**state, 'edits': {key: value for key, value in edits.items() if key != 'model'}} if edits else state
+        decoded = self.address_link(page, lambda decoded: without_model(decoded['state']) == expected)
+        self.assertEqual({'state': without_model(decoded['state']), 'problems': decoded['problems']}, {'state': expected, 'problems': []})
+        if 'edits' in expected:
+            self.assertIn('model', decoded['state']['edits'])
         self.assertRegex(page.evaluate('location.hash'), r'^#v1u?\.')
 
     def make_sender_draft(self, body='Manual draft'):

@@ -36,6 +36,11 @@
     return ifNamed(text, name, trimmed => text.split('{{name}}').join(trimmed));
   }
 
+  // replaceName and fillName for every literal text of a serialized email model (see FlexTemplating.checkModel),
+  // hidden branches included; its bound values carry no text, so the receiver's own name fills them.
+  const replaceModelName = (model, name) => root.FlexTemplating.mapModelText(model, text => replaceName(text, name));
+  const fillModelName = (model, name) => root.FlexTemplating.mapModelText(model, text => fillName(text, name));
+
   // Runs bytes through a CompressionStream or DecompressionStream and collects the output.
   // Rejects when the stream fails, e.g. on cut or corrupt deflate data.
   async function runStream(Stream, bytes) {
@@ -132,12 +137,19 @@
         return fields;
       },
     },
-    // The subject and body as the sender edited them by hand.
+    // The subject and body as the sender edited them by hand, and the serialized email model they came from (model,
+    // see FlexTemplating.checkModel), which links made before bound values lack. A model that fails its check is
+    // dropped on its own with a boundValues problem: the manual edits then open as text.
     edits: {
       label: 'manual edits',
-      check(value) {
+      check(value, problems) {
         if (!isObject(value) || !isString(value.subject) || !isString(value.body)) return undefined;
-        return {subject: value.subject, body: value.body};
+        const edits = {subject: value.subject, body: value.body};
+        if (!Object.hasOwn(value, 'model')) return edits;
+        const model = root.FlexTemplating.checkModel(value.model);
+        if (model) edits.model = model;
+        else problems.push({part: 'boundValues'});
+        return edits;
       },
     },
     // Which recipient checkboxes are on, and the custom address as typed.
@@ -163,9 +175,9 @@
 
   // English source texts of what the page tells about an opened link, for the page to translate: a link that
   // opens nothing by its problem part, the template notes by the ids openTemplate returns, how a part that
-  // could not be restored is named (the labels of stateParts), the name of one field, with {key} for its key, the
-  // start of the line that lists the parts not restored, and the status after copying a link, by the kind of
-  // link the copy menu copies.
+  // could not be restored is named (the labels of stateParts, and boundValues for the model of the manual
+  // edits), the name of one field, with {key} for its key, the start of the line that lists the parts not
+  // restored, and the status after copying a link, by the kind of link the copy menu copies.
   const texts = {
     unreadable: {
       link: 'This link is damaged or incomplete and could not be opened.',
@@ -176,7 +188,7 @@
       templateUpdated: 'The template was updated after this link was made. The email may differ from what the sender saw.',
       typeRemoved: 'The issue type from this link no longer exists. Its template opened as “Other issue”.',
     },
-    parts: Object.fromEntries(Object.entries(stateParts).map(([part, {label}]) => [part, label])),
+    parts: {...Object.fromEntries(Object.entries(stateParts).map(([part, {label}]) => [part, label])), boundValues: 'bound values'},
     field: 'field “{key}”',
     partly: 'Some parts of this link could not be restored: ',
     copied: {
@@ -356,5 +368,5 @@
     return machineWriters[format](output);
   }
 
-  root.FlexShareLink = {fingerprint, replaceName, fillName, encode, decode, openTemplate, ownTemplateKey, describeParts, wholeLinkProblem, machineInput, machineOutput, machineFormats, formatMachine, texts};
+  root.FlexShareLink = {fingerprint, replaceName, fillName, replaceModelName, fillModelName, encode, decode, openTemplate, ownTemplateKey, describeParts, wholeLinkProblem, machineInput, machineOutput, machineFormats, formatMachine, texts};
 })(window);
