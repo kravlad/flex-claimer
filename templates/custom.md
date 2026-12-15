@@ -5,7 +5,7 @@ subject: Block review request — {{req:date}}, {{start}}
 ---
 Hello Amazon Flex Support,
 
-I am writing about my block on {{start}}.
+I am writing about my block on {{date}}{{#if start}}, starting at {{start}}{{/if}}.
 
 Please review the issue described below and let me know the outcome.
 

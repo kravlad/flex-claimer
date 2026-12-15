@@ -10,7 +10,9 @@ This runs the template rendering, field visibility, required field detection,
 and default value syntax/validation tests using the
 vendored Handlebars library, the email generation tests (`template-email.test.mjs`:
 date and time wording, the block, hidden fields, custom fields and the appended
-station, details and sign-off), the leftover template variable tests
+station, details and sign-off), the built-in template date tests
+(`template-body-date.test.mjs`: a template whose subject carries the date writes
+it in the body too, with and without a start time), the leftover template variable tests
 (`template-variables.test.mjs`), the UI text tests of the build's translation check
 (`ui-strings.test.mjs`: the texts found by parsing the page's HTML and scripts, so comments, strings and character references are handled correctly), and the share link module tests
 (`share-link.test.mjs`: fingerprints, name placeholders (whole words only),
