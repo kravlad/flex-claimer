@@ -154,3 +154,47 @@ Findings and outcome:
   installed with `uv` after approval, the container's Chromium).
 - This merge resolved conflicts and changed code, so it is not review-exempt: the branch needs a branch review
   before its merge into `main`.
+
+## Branch review
+- Branch: `feat/live-bound-values`
+- Primary branch: `main`
+- Fixed point: `571098c`
+- Reviewed commit: `bd8329d`
+- Fix decision: fix all confirmed findings
+- Fix commits: `224df6c`
+
+Findings and outcome (spec: #24):
+
+- Standards axis, all confirmed and fixed (judgement calls; no documented standard was broken):
+  - S1: the notice causes were strings; `src/app.js` now names them in `PendingCause`.
+  - S2: `parametersChanged` and `fieldsChanged` shared their start; it is now `renderUnlessEdited()`.
+  - S3: the comma rule before an empty start lived in `render()` and in `partsOf`; it is now `splitStartComma` in
+    `src/templating.js`, with a unit test.
+  - S4: added lines were described by `addedKinds`, `addedPlaces` and an `if` cascade; one table, `addedLineKinds`,
+    replaces them.
+  - S5: the edit range travelled as `(start, end, inserted)`; the model's `edit(part, range)`, `applyEdit` and
+    `splice` take one `{start, end, text}` object, as `editRange` returns it.
+  - S6: the serialized model format (`serialize`, `readModel`, `checkModel`, `mapModelText`) moved to
+    `src/email-model-format.js` (`FlexEmailModelFormat`); `FlexEmailModel` no longer exports `checkModel` and
+    `mapModelText`.
+  - S7: the helpers for the email model are grouped under `FlexTemplating.forModel`, apart from the public API.
+  - S8: `editsWithoutBoundValues` in `src/app.js` is renamed `textOnlyEdits` (a second rename of the flag, after S5 of
+    the review above).
+- Spec axis:
+  - P1, confirmed, recorded instead of changed: `subjectData` makes `email()` write each line break of a value in the
+    subject as a space, which changes the existing email generation (#24: "the existing email generation stays the
+    source of the generated text and its rules"). It came from P4b of the review above, approved there, and is
+    documented in `docs/template-fields.md`; it stays as an approved deviation from #24.
+  - P2, confirmed and fixed: the "Problems found and decisions" section said a template change of edits from a link
+    without a model shows the "block details" notice; the code shows the template-change notice, as #24 asks.
+- Rejected as erroneous:
+  - S9 (Message Chains): the cited calls are nested arguments of one call, not a navigation chain.
+  - P3 (sharing not blocked): the Share button goes through `validate()`, which refuses while the notice is open;
+    copying a share link without checking the draft is unchanged from `main` ("as today").
+- The Work and Risks sections above keep the names and signatures of their time: `edit(part, start, end, inserted)` is
+  now `edit(part, range)`, and `checkModel` and `mapModelText` are in `FlexEmailModelFormat`.
+- Checks after the fixes: `node --test` with the ten Node test files that load `src/templating.js`,
+  `src/email-model.js` or `src/share-link.js`: 396/396 passed; `node scripts/build.mjs` passed with no warnings;
+  `tests/optional-fields.browser.py`: 209/209 passed (Python Playwright 1.63.0 in a scratchpad venv, the container's
+  Chromium). Left out: `tests/ui-strings.test.mjs` (reads only `scripts/ui-strings.mjs`) and
+  `tests/short-link.test.mjs` (reads only `src/short-link.js` and `config.json`); none of their inputs changed.
