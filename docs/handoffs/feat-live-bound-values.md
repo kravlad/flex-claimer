@@ -131,3 +131,26 @@ Findings and outcome:
 - Checks after the fixes: the ten Node test files that load the changed modules, `tests/ui-strings.test.mjs`
   included, 376/376 passed; `node scripts/build.mjs` passed with no warnings; `tests/optional-fields.browser.py`
   209/209 passed. `tests/short-link.test.mjs` left out (none of its inputs changed).
+
+## Merge of main
+
+- Branch: `feat/live-bound-values`; `main` (`571098c`, the merge of `fix/template-body-date`) merged into it at
+  `178cf00`, during the merge phase, because merging the branch into `main` conflicted.
+- Conflicts resolved: `src/templating.js` (`emailData()` kept, `blockStart` from `main` in its data and comment),
+  `tests/share-link.test.mjs` (`loadScripts` from `main`, with `src/email-model.js` added), `tests/README.md` (both
+  descriptions).
+- Changes beyond the conflicts, for `main`'s new derived variable `blockStart`: `FlexTemplating` exports `derived`,
+  and `checkModel` refuses every derived variable in `fields` (it refused only `block`); `tests/email-model.test.mjs`
+  gains `startingAt` in its `emailText`, a test that the block start follows the date and the start in an edited
+  email (RED shown by removing `blockStart` from `emailData`, restored), and `blockStart` among the damaged models;
+  `docs/template-fields.md` names `{{blockStart}}` among the bound values.
+- Not changed: `tests/email-model.test.mjs` still loads its scripts with its own `vm` loop rather than `main`'s
+  `tests/helpers/load-scripts.mjs`.
+- Risks: a template that uses `{{blockStart}}` with manual edits (every built-in template now does in its first
+  paragraph); the comma inside `blockStart` belongs to its value, not to the start's `prefix`.
+- Checks on the merge result: `node --test` (all 12 Node test files; each has a changed input, `ui-strings.test.mjs`
+  through `src/index.html` and `translations/ru.json`): 441/441 passed; `node scripts/build.mjs` passed with no
+  warnings; `tests/optional-fields.browser.py`: 209/209 passed (Python Playwright 1.66.0 in a scratchpad venv
+  installed with `uv` after approval, the container's Chromium).
+- This merge resolved conflicts and changed code, so it is not review-exempt: the branch needs a branch review
+  before its merge into `main`.

@@ -1,16 +1,8 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import vm from 'node:vm';
-import {fileURLToPath} from 'node:url';
 import test from 'node:test';
+import {loadScripts} from './helpers/load-scripts.mjs';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
-const context = vm.createContext({});
-context.window = context;
-for (const file of ['vendor/handlebars.min.js', 'src/templating.js']) {
-  vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, {filename: file});
-}
+const context = loadScripts(['vendor/handlebars.min.js', 'src/templating.js']);
 const templating = context.FlexTemplating;
 
 test('leftVariables lists each template variable left in the text once, in order of appearance', () => {

@@ -2,7 +2,7 @@
 // templating.js (FlexTemplating) and Handlebars. Shared by the page, the share link and build.
 (root => {
   'use strict';
-  const {blockHelpers, baseVariable, validVariable, fields, emailData, subjectData, addedKinds, addedLines, addedText} = root.FlexTemplating;
+  const {derived, blockHelpers, baseVariable, validVariable, fields, emailData, subjectData, addedKinds, addedLines, addedText} = root.FlexTemplating;
 
   // An email model: an email that remembers its bound values, so that they follow their fields after manual edits.
   // Its subject and email body are lists of parts that mirror the template's structure:
@@ -421,7 +421,7 @@
   // deeply to read fails it too.
   function readModel(json) {
     if (!isObject(json) || Object.keys(json).sort().join() !== 'body,fields,subject,tail') return null;
-    if (!Array.isArray(json.fields) || !json.fields.every(key => isString(key) && validVariable(key) && baseVariable(key) === key && key !== 'block')) return null;
+    if (!Array.isArray(json.fields) || !json.fields.every(key => isString(key) && validVariable(key) && baseVariable(key) === key && !Object.hasOwn(derived, key))) return null;
     let subject, main, tail;
     try {
       subject = deserializeParts(json.subject);

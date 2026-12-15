@@ -9,6 +9,7 @@
 //   emailText — text the page adds around the template:
 //     overnight         appended to {{block}} as " (…)" when the end time is earlier than the start time
 //     endingAt          appended to {{block}} as " (… <end time>)" when only the end time is entered
+//     startingAt        written in {{blockStart}} as "<date>, … <start time>" when a start time is entered
 //     stationLabel      appended as "<stationLabel> <station>" when the template has no {{station}}
 //     detailsLabel      appended above the details when the template has no {{details}}
 //     signoff           appended (followed by the name) when the template has no {{name}}
@@ -48,7 +49,7 @@ const sourceFile = path.join(root, 'src', 'index.html');
 const outputFile = path.join(root, 'dist', 'index.html');
 const fields = ['label', 'hint', 'subject'];
 const optionalFields = ['group'];
-const emailTextKeys = ['overnight', 'endingAt', 'stationLabel', 'detailsLabel', 'signoff'];
+const emailTextKeys = ['overnight', 'endingAt', 'startingAt', 'stationLabel', 'detailsLabel', 'signoff'];
 
 // Load the same scripts the page uses, so templates are checked by the page's own rules and the share link
 // and short link texts can be checked for translations.

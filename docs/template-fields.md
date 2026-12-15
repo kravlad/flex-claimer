@@ -12,7 +12,7 @@ Station (required): {{req:station}}
 ```
 
 The standard variables are `date`, `start`, `end`, `station`, `name`, `details`,
-and `block`. You can also add your own text variables:
+`block`, and `blockStart`. You can also add your own text variables:
 
 ```handlebars
 Day (optional): {{weekday}}
@@ -31,6 +31,11 @@ both plain and required references, it is required.
 `{{block}}` shows the date, start time, and end time as optional fields.
 `{{req:block}}` requires all three. To require only the date while keeping the
 times optional, use `{{req:date}}` in the subject and `{{block}}` in the body.
+
+`{{blockStart}}` shows the date and, when a start time is entered, `, starting at`
+and the start time, e.g. `October 1, 2026, starting at 9:00 AM`; without a start
+time it shows only the date. It shows the date and start fields as optional
+fields, and `{{req:blockStart}}` requires both. The end time is not part of it.
 
 The prefix affects validation, not the inserted value. Required text fields must
 contain something other than whitespace. Hidden fields preserve their inputs but
@@ -79,7 +84,7 @@ Start: {{start "09:00"}}
 
 Defaults work with standard and custom fields, with or without `req:`. Use a
 valid `YYYY-MM-DD` date and `HH:mm` time. For `block`, set defaults on `date`,
-`start`, and `end` separately. Dates and times keep their usual email formatting.
+`start`, and `end` separately; for `blockStart`, on `date` and `start`. Dates and times keep their usual email formatting.
 
 Editing or switching templates updates untouched inputs to the template's
 defaults. Once you edit or clear a field, your input takes priority for the rest
@@ -99,8 +104,8 @@ the station, details and sign-off lines the app adds) keeps following its field
 after such a manual edit, and your manual edits stay. Change the date, and the
 date in the email changes while the rest of your wording stays as you typed it.
 Each reference of a field is its own bound value; `{{block}}` follows the date,
-the start and the end, and the comma before an empty start time comes and goes
-with the start time. The subject is one line: a value with line breaks (such as
+the start and the end, `{{blockStart}}` follows the date and the start, and the
+comma before an empty start time comes and goes with the start time. The subject is one line: a value with line breaks (such as
 several lines of details) reads in the subject with a space for each line break.
 
 A manual edit of a bound value itself unbinds that part: your text stays and the

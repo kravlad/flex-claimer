@@ -6,7 +6,7 @@ subject: Remove late-delivery standing entry — delayed app confirmation — {{
 ---
 Hello Amazon Flex Support,
 
-I am requesting a review and removal of a late-delivery entry from my standing for a package I delivered during my block on {{date}}{{#if start}}, starting at {{start}}{{/if}}.
+I am requesting a review and removal of a late-delivery entry from my standing for a package I delivered during my block on {{blockStart}}.
 
 I delivered the package to the customer before the applicable delivery deadline, but I forgot to complete the delivery in the app at that time. I marked it as completed later, and the delivery is now shown as late in my standing.
 

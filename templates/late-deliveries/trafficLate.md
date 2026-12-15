@@ -6,7 +6,7 @@ subject: Review and remove late-delivery entries caused by traffic — {{req:dat
 ---
 Hello Amazon Flex Support,
 
-I am requesting a review of late-delivery entries affecting my standing for my block on {{start}}.
+I am requesting a review of late-delivery entries affecting my standing for my block on {{blockStart}}.
 
 The deliveries recorded as late were delayed{{#if minutes}} by no more than {{minutes "5"}} min{{/if}} because of heavy traffic congestion on the road. This delay was beyond my control. I request that you take these circumstances into account and remove these late-delivery entries from my delivery history.
 

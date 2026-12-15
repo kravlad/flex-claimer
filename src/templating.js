@@ -1,9 +1,11 @@
 // Email template checking and rendering with Handlebars, shared by the page and build.
 // Standard/custom variables support req: and one quoted default, e.g. {{weekday "Monday"}}.
-// req:block requires date, start and end; set defaults on those individual fields.
+// req:block requires date, start and end; req:blockStart requires date and start; set defaults on those individual fields.
 (root => {
   'use strict';
-  const variables = ['date', 'start', 'end', 'block', 'station', 'name', 'details'];
+  const variables = ['date', 'start', 'end', 'block', 'blockStart', 'station', 'name', 'details'];
+  // The derived variables and the fields each one is made of; a derived variable is never a field itself.
+  const derived = {block: ['date', 'start', 'end'], blockStart: ['date', 'start']};
   const blockHelpers = ['if', 'unless'];
   const baseVariable = name => name.startsWith('req:') ? name.slice(4) : name;
   const reservedNames = new Set(['this', 'true', 'false', 'null', 'undefined', 'prototype', ...Object.getOwnPropertyNames(Object.prototype), ...Object.keys(root.Handlebars.helpers)]);
@@ -20,9 +22,9 @@
   }
 
   // Whether a value is valid for a field: '' or YYYY-MM-DD for date, '' or HH:mm for start and end, never
-  // a value for block (it is derived), any text otherwise. Checks quoted defaults and share link fields.
+  // a value for block or blockStart (they are derived), any text otherwise. Checks quoted defaults and share link fields.
   function validDefault(key, value) {
-    if (key === 'block') return false;
+    if (Object.hasOwn(derived, key)) return false;
     if (value === '') return true;
     if (key === 'start' || key === 'end') return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
     if (key === 'date') {
@@ -105,7 +107,7 @@
     const used = new Set(), required = new Set(), defaults = Object.create(null);
     const add = name => {
       const key = baseVariable(name);
-      for (const field of key === 'block' ? ['date', 'start', 'end'] : [key]) {
+      for (const field of Object.hasOwn(derived, key) ? derived[key] : [key]) {
         used.add(field);
         if (name.startsWith('req:')) required.add(field);
       }
@@ -119,7 +121,7 @@
         if (node.type === 'BlockStatement') for (const param of node.params) add(param.original);
       }
     }
-    const keys = [...variables.filter(key => key !== 'block'), ...[...used].filter(key => !variables.includes(key))];
+    const keys = [...variables.filter(key => !Object.hasOwn(derived, key)), ...[...used].filter(key => !variables.includes(key))];
     return {visible: keys.filter(key => used.has(key)), required: keys.filter(key => required.has(key)), defaults};
   }
 
@@ -139,7 +141,7 @@
 
   // The values a template's variables take, by variable name, from raw field values by key (as the inputs hold them:
   // date YYYY-MM-DD, times HH:mm): only the fields in `used` (the keys the template uses) count, text fields are
-  // trimmed, date and times are written in US English and joined into block.
+  // trimmed, date and times are written in US English and joined into block and blockStart.
   function emailData(used, values, emailText) {
     const value = key => used.has(key) ? values[key] ?? '' : '';
     const startValue = value('start'), endValue = value('end');
@@ -147,7 +149,8 @@
     const overnight = endValue && startValue && endValue < startValue;
     const time = start ? `${start}${end ? `–${end}${overnight ? ` (${emailText.overnight})` : ''}` : ''}` : end ? `(${emailText.endingAt} ${end})` : '';
     const block = [date, time].filter(Boolean).join(start ? ', ' : ' ');
-    const data = {date, start, end, block, station: value('station').trim(), name: value('name').trim(), details: value('details').trim()};
+    const blockStart = [date, start && `${emailText.startingAt} ${start}`].filter(Boolean).join(', ');
+    const data = {date, start, end, block, blockStart, station: value('station').trim(), name: value('name').trim(), details: value('details').trim()};
     for (const key of used) if (!variables.includes(key)) data[key] = value(key).trim();
     return data;
   }
@@ -189,7 +192,7 @@
     return [...new Set(text.match(/\{\{[^{}]+\}\}/g))];
   }
 
-  // blockHelpers, baseVariable, validVariable, emailData, subjectData, addedKinds, addedLines and addedText are used
-  // by email-model.js (FlexEmailModel).
-  root.FlexTemplating = {variables, check, render, fields, interpolates, validDefault, email, leftVariables, blockHelpers, baseVariable, validVariable, emailData, subjectData, addedKinds, addedLines, addedText};
+  // derived, blockHelpers, baseVariable, validVariable, emailData, subjectData, addedKinds, addedLines and addedText
+  // are used by email-model.js (FlexEmailModel).
+  root.FlexTemplating = {variables, check, render, fields, interpolates, validDefault, email, leftVariables, derived, blockHelpers, baseVariable, validVariable, emailData, subjectData, addedKinds, addedLines, addedText};
 })(window);

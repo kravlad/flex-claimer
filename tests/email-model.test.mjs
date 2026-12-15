@@ -13,7 +13,7 @@ for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/email-
 }
 const templating = context.FlexTemplating;
 const emailModels = context.FlexEmailModel;
-const emailText = {overnight: 'overnight', endingAt: 'ending at', stationLabel: 'Station:', detailsLabel: 'Details:', signoff: 'Thanks,'};
+const emailText = {overnight: 'overnight', endingAt: 'ending at', startingAt: 'starting at', stationLabel: 'Station:', detailsLabel: 'Details:', signoff: 'Thanks,'};
 // A plain copy of a result made in the test context, so deepEqual compares values, not prototypes.
 const plain = value => JSON.parse(JSON.stringify(value));
 const model = (subject, body, values) => emailModels.emailModel({subject, body}, values, emailText);
@@ -208,6 +208,15 @@ test('the block, its overnight note and its "ending at" wording follow the date 
   assert.equal(email.text().subject, 'Block October 2, 2026 (ending at 6:00 AM)');
 });
 
+test('the block start follows the date and the start in an edited email', () => {
+  const email = model('S', 'Hello.\n\nMy block on {{blockStart}}.', {...oct1, start: '09:00'});
+  replaceText(email, 'body', 'Hello.', 'Hi.');
+  email.follow({...oct2, start: '22:00'});
+  assert.equal(email.text().body, 'Hi.\n\nMy block on October 2, 2026, starting at 10:00 PM.\n\nThanks,');
+  email.follow(oct2);
+  assert.equal(email.text().body, 'Hi.\n\nMy block on October 2, 2026.\n\nThanks,');
+});
+
 test('the untouched parts of an edited email read as the template generates them, blank lines and trimming included', () => {
   const template = {subject: 'S', body: '{{#if minutes}}\nUp to {{minutes}} min.\n{{/if}}\nHello.\n\n{{#unless start}}\nNo start.\n{{/unless}}'};
   const email = emailModels.emailModel(template, {}, emailText);
@@ -382,7 +391,7 @@ test('a serialized model holds manual text that hides the whitespace after it on
 test('a serialized model that fails its check is not restored', () => {
   const json = JSON.parse(JSON.stringify(editedModel()));
   const damaged = [
-    null, [], 'model', {...json, fields: 'date'}, {...json, fields: ['req:date']}, {...json, fields: ['block']}, {...json, subject: {}},
+    null, [], 'model', {...json, fields: 'date'}, {...json, fields: ['req:date']}, {...json, fields: ['block']}, {...json, fields: ['blockStart']}, {...json, subject: {}},
     {...json, body: undefined}, {...json, tail: [{t: 'x'}]}, {...json, tail: [{add: 'phone'}]}, {...json, subject: [{add: 'station'}]},
     {...json, subject: [{v: 'constructor'}]}, {...json, subject: [{v: 'date', p: ', '}]}, {...json, subject: [{v: 'start', p: 'x'}]},
     {...json, subject: [{t: 1}]}, {...json, subject: [{t: 'a', m: 'b'}]}, {...json, subject: [{each: 'date', then: [], else: []}]},

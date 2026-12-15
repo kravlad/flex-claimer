@@ -6,7 +6,7 @@ subject: Dispute of Incorrect Delivery Violation – Immediate Removal Requested
 ---
 Hello Amazon Flex Support,
 
-I am disputing the delivery violation dated {{date}}{{#if start}}, starting at {{start}}{{/if}}.
+I am disputing the delivery violation for my block on {{blockStart}}.
 
 I delivered the package to the exact address specified in the Amazon Flex app and followed the delivery instructions. I fulfilled my responsibility as a delivery driver.
 

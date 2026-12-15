@@ -9,8 +9,10 @@ node --test
 This runs the template rendering, field visibility, required field detection,
 and default value syntax/validation tests using the
 vendored Handlebars library, the email generation tests (`template-email.test.mjs`:
-date and time wording, the block, hidden fields, custom fields, line breaks of a value written
-as spaces in the subject, and the appended station, details and sign-off), the email model
+date and time wording, the block and the block start, hidden fields, custom fields, line breaks
+of a value written as spaces in the subject, and the appended station, details and sign-off),
+the built-in template date tests (`template-body-date.test.mjs`: a template that uses the date
+writes it in the first paragraph of the body, with and without a start time), the email model
 tests (`email-model.test.mjs`, loading `src/email-model.js`: a model
 without manual edits reads as the generated email for every built-in template, bound values
 following field changes after manual edits in, at the edge of and across values, conditional

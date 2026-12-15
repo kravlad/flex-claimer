@@ -1,18 +1,10 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import vm from 'node:vm';
-import {fileURLToPath} from 'node:url';
 import test from 'node:test';
+import {loadScripts} from './helpers/load-scripts.mjs';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
-const context = vm.createContext({});
-context.window = context;
-for (const file of ['vendor/handlebars.min.js', 'src/templating.js']) {
-  vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, {filename: file});
-}
+const context = loadScripts(['vendor/handlebars.min.js', 'src/templating.js']);
 const templating = context.FlexTemplating;
-const emailText = {overnight: 'overnight', endingAt: 'ending at', stationLabel: 'Station:', detailsLabel: 'Details:', signoff: 'Thanks,'};
+const emailText = {overnight: 'overnight', endingAt: 'ending at', startingAt: 'starting at', stationLabel: 'Station:', detailsLabel: 'Details:', signoff: 'Thanks,'};
 const email = (subject, body, values) => ({...templating.email({subject, body}, values, emailText)});
 
 test('email writes the date and times in US English and joins them into block', () => {
@@ -28,6 +20,25 @@ test('email marks a block that ends before it starts as overnight', () => {
 test('email writes a block with only an end time as ending at that time', () => {
   assert.equal(email('{{block}}', '{{name}}', {end: '00:05'}).subject, '(ending at 12:05 AM)');
   assert.equal(email('{{block}}', '{{name}}', {date: '2026-10-01', end: '12:00'}).subject, 'October 1, 2026 (ending at 12:00 PM)');
+});
+
+test('email writes blockStart as the date followed by the start time', () => {
+  assert.equal(email('{{blockStart}}', '{{name}}', {date: '2026-10-01', start: '09:00', end: '17:30'}).subject,
+    'October 1, 2026, starting at 9:00 AM');
+});
+
+test('email writes blockStart as only the date without a start time and ignores the end time', () => {
+  assert.equal(email('{{blockStart}}', '{{name}}', {date: '2026-10-01'}).subject, 'October 1, 2026');
+  assert.equal(email('{{blockStart}}', '{{name}}', {date: '2026-10-01', end: '17:30'}).subject, 'October 1, 2026');
+});
+
+test('email writes blockStart as empty without a date and without a start time', () => {
+  assert.equal(email('[{{blockStart}}]', '{{name}}', {}).subject, '[]');
+  assert.equal(email('[{{blockStart}}]', '{{name}}', {end: '17:30'}).subject, '[]');
+});
+
+test('email writes blockStart without a date as only the start time, like block', () => {
+  assert.equal(email('{{blockStart}}', '{{name}}', {start: '09:00'}).subject, 'starting at 9:00 AM');
 });
 
 test('email drops the comma before an empty start time', () => {
