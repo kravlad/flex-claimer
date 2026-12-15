@@ -99,3 +99,35 @@ Changed files against `e676a0e`: the ten modified files above and `tests/email-m
 
 `code-review`, `review-feedback`, `code-quality`, `investigation`; for fixes `dev-workflow`, `git-workflow`, `tdd`,
 `debugging`.
+
+## Review
+- Branch: `feat/live-bound-values`
+- Fixed point: `e676a0e`
+- Reviewed commit: `a83e6d8`
+- Fix decision: fix all confirmed findings
+- Fix commits: `7f2dde1`
+
+Findings and outcome:
+
+- Spec axis, all fixed:
+  - P1: text typed at the end of a conditional paragraph that ends the body went into the paragraph and hid with
+    it; it now stays manual text after the condition, which hides the trimmed template whitespace before it.
+  - N1 (found while fixing P1): the same at the very start of the body; the manual text now goes before every part
+    of `main` and hides the trimmed whitespace after it. Both flags are serialized (`{m, h: true}`,
+    `{m, a: true}`).
+  - P2: a details change after a template change replaced the notice; the template change now wins until "Update
+    from template".
+  - P3: an edit that changed nothing (start equals end, nothing inserted) unbound values; it is now ignored.
+  - P4a: undo in the body was not covered; a browser test now shows it counts as a manual edit.
+  - P4b: a value with line breaks in the subject; each line break now reads as a space, in `email()` and in the
+    model (`subjectData`).
+- Standards axis: S1, S3, S4, S5, S6, S7, S8, S10 fixed; S2 and S9 not confirmed on verification. S6 moved the model
+  to `src/email-model.js` (`FlexEmailModel`); S5 renamed `draft` to `email` and `plainEdits` to
+  `editsWithoutBoundValues` in `src/app.js`.
+- The Work and Risks sections above name the model functions as in `src/templating.js`; they are now in
+  `src/email-model.js`.
+- Deviations: the P1/N1 fix also moves an edit range off the hidden whitespace at its edge; `mapModelText` still
+  matches the part shapes by hand (outside S8's scope); the undo test presses Ctrl+Z five times, one per typed key.
+- Checks after the fixes: the ten Node test files that load the changed modules, `tests/ui-strings.test.mjs`
+  included, 376/376 passed; `node scripts/build.mjs` passed with no warnings; `tests/optional-fields.browser.py`
+  209/209 passed. `tests/short-link.test.mjs` left out (none of its inputs changed).
