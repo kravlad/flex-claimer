@@ -1,8 +1,11 @@
 // Email model: an email that remembers its bound values and its manual edits, built on the email templating of
-// templating.js (FlexTemplating) and Handlebars. Shared by the page, the share link and build.
+// templating.js (FlexTemplating) and Handlebars, and on the serialized model format of email-model-format.js
+// (FlexEmailModelFormat). Shared by the page, the share link and build.
 (root => {
   'use strict';
-  const {derived, blockHelpers, baseVariable, validVariable, fields, emailData, subjectData, addedKinds, addedLines, addedText} = root.FlexTemplating;
+  const {fields} = root.FlexTemplating;
+  const {serialize, readModel} = root.FlexEmailModelFormat;
+  const {baseVariable, emailData, subjectData, addedLines, addedText, splitStartComma} = root.FlexTemplating.forModel;
 
   // An email model: an email that remembers its bound values, so that they follow their fields after manual edits.
   // Its subject and email body are lists of parts that mirror the template's structure:
@@ -31,7 +34,7 @@
   const parseAsRendered = source => root.Handlebars.parse(root.Handlebars.parse(source));
 
   // The parts of a parsed program. The comma before a {{start}} reference that FlexTemplating.render() drops for an
-  // empty start is moved from the content before it into the value's prefix.
+  // empty start (see splitStartComma) is moved from the content before it into the value's prefix.
   function partsOf(program) {
     const parts = [];
     program.body.forEach((node, index) => {
@@ -39,10 +42,12 @@
       else if (node.type === 'MustacheStatement') {
         const value = {type: 'value', name: node.path.original};
         const previous = parts[parts.length - 1];
-        const comma = baseVariable(value.name) === 'start' && program.body[index - 1]?.type === 'ContentStatement' && /,\s*$/.exec(previous.text);
-        if (comma) {
-          value.prefix = comma[0];
-          previous.text = previous.text.slice(0, comma.index);
+        if (baseVariable(value.name) === 'start' && program.body[index - 1]?.type === 'ContentStatement') {
+          const {text, comma} = splitStartComma(previous.text);
+          if (comma) {
+            value.prefix = comma;
+            previous.text = text;
+          }
         }
         parts.push(value);
       } else if (node.type === 'BlockStatement') {
@@ -154,13 +159,14 @@
     return out.length;
   }
 
-  // Replaces the joined text from a to b of the parts of a list that starts at `start` with manual text `inserted`
-  // (null: delete only). The parts in the range are text; parts at its edges stay outside it, and an empty part at an
+  // Replaces the joined text of the parts of a list that starts at `start`, from range.start to range.end, with manual
+  // text range.text (null: delete only). The parts in the range are text; parts at its edges stay outside it, and an empty part at an
   // insertion point stays after the insertion. Manual text next to the insertion takes it in. When the range removes
   // manual text with hidesBefore from its start to its end, the inserted text takes over its hidesBefore, so the
   // whitespace it hid stays hidden; the same holds for hidesAfter when the range removes such text from its start to
   // its end (hidesBefore wins when it does both).
-  function splice(list, start, a, b, inserted, context) {
+  function splice(list, start, range, context) {
+    const {start: a, end: b, text: inserted} = range;
     const before = [], after = [];
     let position = start, hides = false, hidesAfter = false;
     for (const part of list) {
@@ -213,9 +219,10 @@
     return parts;
   }
 
-  // Applies a manual edit to the state: the shown text of `part` ('subject' or 'body') from `start` to `end` becomes
-  // `inserted`.
-  function applyEdit(state, part, start, end, inserted, context) {
+  // Applies a manual edit to the state: the shown text of `part` ('subject' or 'body') from range.start to range.end
+  // becomes range.text. The range is {start, end, text} (see FlexEmailModel.editRange); it is not changed.
+  function applyEdit(state, part, range, context) {
+    const {start, end, text} = range;
     let out = partLayout(state, part, context);
     // An edit that starts right before whitespace hidden by manual text with hidesBefore starts at that text: the
     // whitespace stays hidden before it, and the edit stays out of the parts before the whitespace. Likewise an edit
@@ -237,30 +244,30 @@
     // Text typed at the shown end of main, before its trimmed whitespace (the end of a condition, say), goes after
     // every part of main, so it stays outside them; it hides that whitespace to read as typed.
     if (part === 'body' && a === b && a === out.to && out.to < out.mainLength) {
-      state.main.push({type: 'text', text: inserted, manual: true, hidesBefore: true});
+      state.main.push({type: 'text', text, manual: true, hidesBefore: true});
       return;
     }
     // Text typed at the shown start of main, after its trimmed whitespace (the start of a condition, say), goes before
     // every part of main, so it stays outside them; it hides that whitespace to read as typed.
     if (part === 'body' && a === b && a === out.from && out.from > 0) {
-      state.main.unshift({type: 'text', text: inserted, manual: true, hidesAfter: true});
+      state.main.unshift({type: 'text', text, manual: true, hidesAfter: true});
       return;
     }
     const inside = out.blocks.filter(({start: s, end: e}) => b > a ? s <= a && b <= e : s < a && a < e).pop();
     if (inside) {
-      splice(shownBranch(inside.part, context.data), inside.start, a, b, inserted, context);
+      splice(shownBranch(inside.part, context.data), inside.start, {start: a, end: b, text}, context);
       return;
     }
     if (part === 'subject') {
-      splice(state.subject, 0, a, b, inserted, context);
+      splice(state.subject, 0, {start: a, end: b, text}, context);
       return;
     }
     const intoMain = a < out.mainLength || (a === out.mainLength && a === b);
     if (b > a && a < out.mainLength && b > out.mainLength) {
-      splice(state.tail, out.mainLength, a, b, null, context);
+      splice(state.tail, out.mainLength, {start: a, end: b, text: null}, context);
     }
-    if (intoMain) splice(state.main, 0, a, Math.min(b, out.mainLength), inserted, context);
-    else splice(state.tail, out.mainLength, a, b, inserted, context);
+    if (intoMain) splice(state.main, 0, {start: a, end: Math.min(b, out.mainLength), text}, context);
+    else splice(state.tail, out.mainLength, {start: a, end: b, text}, context);
   }
 
   // The model of a state (see emailModel above) whose bound values take raw field values by key (see emailData).
@@ -279,166 +286,23 @@
       follow(newValues) {
         data = emailData(used, newValues, emailText);
       },
-      // Applies a manual edit: the shown text of part ('subject' or 'body') from start to end becomes inserted. An
-      // edit that changes nothing (an empty range with nothing inserted) is no manual edit and leaves the model as is.
-      edit(part, start, end, inserted) {
-        if (start === end && inserted === '') return;
-        applyEdit(state, part, start, end, inserted, contextOf(part));
+      // Applies a manual edit: the shown text of part ('subject' or 'body') from range.start to range.end becomes
+      // range.text (range: {start, end, text}, as FlexEmailModel.editRange returns it). An edit that changes nothing
+      // (an empty range with nothing inserted) is no manual edit and leaves the model as is.
+      edit(part, range) {
+        if (range.start === range.end && range.text === '') return;
+        applyEdit(state, part, range, contextOf(part));
         state.edited = true;
       },
       // Whether the email has manual edits.
       get edited() {
         return state.edited;
       },
-      // The serialized model (see checkModel): its structure and literal text, without the values of its fields.
+      // The serialized model (see FlexEmailModelFormat.checkModel): its structure and literal text, without the values of its fields.
       toJSON() {
         return {fields: [...state.used], subject: serialize(state.subject), body: serialize(state.main), tail: serialize(state.tail)};
       },
     };
-  }
-
-  const isString = value => typeof value === 'string';
-  const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value);
-
-  // The kind of serialized manual text that hides the whitespace next to it: {m: text, <key>: true}, for a part of
-  // manual text with `hides` (hidesBefore or hidesAfter) set.
-  const hidingTextKind = (key, hides) => ({
-    keys: ['m', key].sort().join(),
-    inParts: true,
-    inTail: false,
-    matches: part => part.type === 'text' && part[hides],
-    write: part => ({m: part.text, [key]: true}),
-    read: item => isString(item.m) && item[key] === true ? {type: 'text', text: item.m, manual: true, [hides]: true} : null,
-  });
-
-  // The kind of serialized condition {<helper>: param, then: parts, else: parts}.
-  const blockKind = helper => ({
-    keys: ['else', helper, 'then'].sort().join(),
-    inParts: true,
-    inTail: false,
-    matches: part => part.type === 'block' && part.helper === helper,
-    write: part => ({[helper]: part.param, then: serialize(part.program), else: serialize(part.inverse)}),
-    read: item => {
-      if (!isString(item[helper]) || !validVariable(item[helper])) return null;
-      const program = deserializeParts(item.then), inverse = deserializeParts(item.else);
-      return program && inverse ? {type: 'block', helper, param: item[helper], program, inverse} : null;
-    },
-  });
-
-  // The serialized part kinds, the one place that defines their shapes. A part is written as the first kind whose
-  // `matches` accepts it (`write` makes its item); an item is read as the kind whose `keys` (the item's keys, sorted
-  // and joined by commas) it has exactly (`read` makes the part, or returns null when the values of the item are not
-  // valid). `inParts` / `inTail` tell where the kind may be read: in the lists of the subject, the body and the
-  // branches of conditions, or in the tail, which holds only manual text without hidesBefore or hidesAfter and added
-  // lines. The kinds are {t: text} for the template's text, {m: text} for manual text ({m: text, h: true} with
-  // hidesBefore, {m: text, a: true} with hidesAfter), {v: name} or {v: name, p: prefix} for a value (a prefix only
-  // for a start variable, a comma and whitespace), {if: param, then: parts, else: parts} or {unless: …} for a condition
-  // and {add: kind} for an added line.
-  const partKinds = [
-    hidingTextKind('h', 'hidesBefore'),
-    hidingTextKind('a', 'hidesAfter'),
-    {
-      keys: 'm',
-      inParts: true,
-      inTail: true,
-      matches: part => part.type === 'text' && part.manual,
-      write: part => ({m: part.text}),
-      read: item => isString(item.m) ? {type: 'text', text: item.m, manual: true} : null,
-    },
-    {
-      keys: 't',
-      inParts: true,
-      inTail: false,
-      matches: part => part.type === 'text' && !part.manual,
-      write: part => ({t: part.text}),
-      read: item => isString(item.t) ? {type: 'text', text: item.t, manual: false} : null,
-    },
-    {
-      keys: 'v',
-      inParts: true,
-      inTail: false,
-      matches: part => part.type === 'value' && part.prefix === undefined,
-      write: part => ({v: part.name}),
-      read: item => isString(item.v) && validVariable(item.v) ? {type: 'value', name: item.v} : null,
-    },
-    {
-      keys: 'p,v',
-      inParts: true,
-      inTail: false,
-      matches: part => part.type === 'value' && part.prefix !== undefined,
-      write: part => ({v: part.name, p: part.prefix}),
-      read: item => isString(item.v) && validVariable(item.v) && baseVariable(item.v) === 'start' && isString(item.p) && /^,\s*$/.test(item.p) ? {type: 'value', name: item.v, prefix: item.p} : null,
-    },
-    ...blockHelpers.map(blockKind),
-    {
-      keys: 'add',
-      inParts: false,
-      inTail: true,
-      matches: part => part.type === 'added',
-      write: part => ({add: part.kind}),
-      read: item => addedKinds.includes(item.add) ? {type: 'added', kind: item.add} : null,
-    },
-  ];
-
-  // Serialized parts of a list (see partKinds).
-  function serialize(list) {
-    return list.map(part => partKinds.find(kind => kind.matches(part)).write(part));
-  }
-
-  // The kinds that may be read in the lists of the subject, the body and the branches of conditions, and in the tail,
-  // by their keys (see partKinds).
-  const partsKindsByKeys = new Map(partKinds.filter(kind => kind.inParts).map(kind => [kind.keys, kind]));
-  const tailKindsByKeys = new Map(partKinds.filter(kind => kind.inTail).map(kind => [kind.keys, kind]));
-
-  // Reads serialized parts back as the given kinds (see partKinds), or returns null when any of them is not a part as
-  // serialize() writes it.
-  function deserialize(list, kindsByKeys) {
-    if (!Array.isArray(list)) return null;
-    const parts = [];
-    for (const item of list) {
-      if (!isObject(item)) return null;
-      const part = kindsByKeys.get(Object.keys(item).sort().join())?.read(item);
-      if (!part) return null;
-      parts.push(part);
-    }
-    return parts;
-  }
-
-  // Reads the serialized parts of the subject, the body or a branch of a condition, or returns null when any of them
-  // is not a part as serialize() writes it (these lists hold no added lines).
-  function deserializeParts(list) {
-    return deserialize(list, partsKindsByKeys);
-  }
-
-  // Reads the serialized parts of the tail, or returns null when any of them is not a part as serialize() writes it
-  // (the tail holds only manual text without hidesBefore or hidesAfter and added lines).
-  function deserializeTail(list) {
-    return deserialize(list, tailKindsByKeys);
-  }
-
-  // The state of a serialized model (see modelOf's toJSON), or null when it fails the check: an object with exactly
-  // fields (field keys, as fields() lists them), subject, body and tail (serialized parts). A structure nested too
-  // deeply to read fails it too.
-  function readModel(json) {
-    if (!isObject(json) || Object.keys(json).sort().join() !== 'body,fields,subject,tail') return null;
-    if (!Array.isArray(json.fields) || !json.fields.every(key => isString(key) && validVariable(key) && baseVariable(key) === key && !Object.hasOwn(derived, key))) return null;
-    let subject, main, tail;
-    try {
-      subject = deserializeParts(json.subject);
-      main = deserializeParts(json.body);
-      tail = deserializeTail(json.tail);
-    } catch (error) {
-      if (error instanceof RangeError) return null;
-      throw error;
-    }
-    if (!subject || !main || !tail) return null;
-    return {used: [...json.fields], subject, main, tail, edited: true};
-  }
-
-  // A serialized model as plain data with only its known properties, or null when it fails the check (see readModel).
-  function checkModel(json) {
-    const state = readModel(json);
-    return state && {fields: state.used, subject: serialize(state.subject), body: serialize(state.main), tail: serialize(state.tail)};
   }
 
   // The email model of a serialized model (see modelOf's toJSON), with manual edits, for raw field values by key, or
@@ -446,18 +310,6 @@
   function restoreModel(json, values, emailText) {
     const state = readModel(json);
     return state && modelOf(state, values, emailText);
-  }
-
-  // A copy of a checked serialized model with `map` applied to every literal text, the template's and the manual
-  // text, in hidden branches too; the values of fields are not in it.
-  function mapModelText(json, map) {
-    const mapParts = list => list.map(item => {
-      if (isString(item.t)) return {t: map(item.t)};
-      if (isString(item.m)) return item.h ? {m: map(item.m), h: true} : item.a ? {m: map(item.m), a: true} : {m: map(item.m)};
-      if (Array.isArray(item.then)) return {...item, then: mapParts(item.then), else: mapParts(item.else)};
-      return {...item};
-    });
-    return {fields: [...json.fields], subject: mapParts(json.subject), body: mapParts(json.body), tail: mapParts(json.tail)};
   }
 
   // The email model of a subject and an email body that are all manual text: it has no bound values, and it counts as
@@ -502,5 +354,5 @@
     return modelOf(state, values, emailText);
   }
 
-  root.FlexEmailModel = {emailModel, restoreModel, checkModel, mapModelText, textModel, editRange};
+  root.FlexEmailModel = {emailModel, restoreModel, textModel, editRange};
 })(window);

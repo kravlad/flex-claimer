@@ -49,8 +49,8 @@
 - An empty bound value strictly inside a deleted range is unbound; one at the edge of an edit stays bound.
 - The model stores the fields its template uses (`fields`), so a value or added line keeps the same masking as
   `email()` after the references that made a field used are unbound.
-- Edits of a link without a model open as `textModel`; both their field changes and template changes show the old
-  "block details" notice and error (`plainEdits`).
+- Edits of a link without a model open as `textModel`; their field changes show the old "block details" notice and
+  error (`plainEdits`), and a template change shows the template-change notice and error, as for any edited email.
 
 ## Deviations from the spec and the plan
 

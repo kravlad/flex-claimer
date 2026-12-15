@@ -8,11 +8,12 @@ import test from 'node:test';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const context = vm.createContext({});
 context.window = context;
-for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/email-model.js']) {
+for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/email-model-format.js', 'src/email-model.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, {filename: file});
 }
 const templating = context.FlexTemplating;
 const emailModels = context.FlexEmailModel;
+const formats = context.FlexEmailModelFormat;
 const emailText = {overnight: 'overnight', endingAt: 'ending at', startingAt: 'starting at', stationLabel: 'Station:', detailsLabel: 'Details:', signoff: 'Thanks,'};
 // A plain copy of a result made in the test context, so deepEqual compares values, not prototypes.
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -44,10 +45,10 @@ const oct1 = {date: '2026-10-01'}, oct2 = {date: '2026-10-02'};
 function replaceText(email, part, find, replace, from = 0) {
   const start = email.text()[part].indexOf(find, from);
   assert.notEqual(start, -1, `"${find}" is not in the ${part}`);
-  email.edit(part, start, start + find.length, replace);
+  email.edit(part, {start, end: start + find.length, text: replace});
 }
 // Inserts text at a position of the shown text of a part, as a manual edit.
-const insert = (email, part, at, inserted) => email.edit(part, at, at, inserted);
+const insert = (email, part, at, inserted) => email.edit(part, {start: at, end: at, text: inserted});
 
 test('a model follows new field values', () => {
   const email = model('Late {{date}}', 'On {{date}}.', oct1);
@@ -308,7 +309,7 @@ test('an edit that changes nothing leaves the email without manual edits', () =>
 function checkEdit(template, values, part, start, end, inserted) {
   const email = emailModels.emailModel(template, values, emailText);
   const before = email.text()[part];
-  email.edit(part, start, end, inserted);
+  email.edit(part, {start, end, text: inserted});
   assert.equal(email.text()[part], before.slice(0, start) + inserted + before.slice(end), `${part} ${start}-${end} "${inserted}"`);
 }
 
@@ -342,7 +343,7 @@ test('a serialized model restores with its manual edits, its hidden ones include
   const restored = emailModels.restoreModel(json, oct2, emailText);
   assert.deepEqual(text(restored), {subject: 'Late October 2, 2026', body: 'Hello.\n\nI do not know when it started.\nBye.\n\nThanks,'});
   assert.equal(restored.edited, true);
-  assert.deepEqual(plain(emailModels.checkModel(json)), json);
+  assert.deepEqual(plain(formats.checkModel(json)), json);
 });
 
 test('a serialized model keeps the comma of a start time, its conditions, unbound values and the added lines', () => {
@@ -373,19 +374,19 @@ test('a serialized model keeps text typed at the start of the email body before 
 test('a serialized model holds manual text that hides the whitespace before it only as {m, h: true} outside the tail', () => {
   const json = plain(editedModel().toJSON());
   for (const item of [{m: 'x', h: false}, {m: 'x', h: 'yes'}]) {
-    assert.equal(emailModels.checkModel({...json, body: [item]}), null, JSON.stringify(item));
+    assert.equal(formats.checkModel({...json, body: [item]}), null, JSON.stringify(item));
   }
-  assert.equal(emailModels.checkModel({...json, tail: [{m: 'x', h: true}]}), null);
-  assert.deepEqual(plain(emailModels.checkModel({...json, body: [{m: 'x', h: true}]})).body, [{m: 'x', h: true}]);
+  assert.equal(formats.checkModel({...json, tail: [{m: 'x', h: true}]}), null);
+  assert.deepEqual(plain(formats.checkModel({...json, body: [{m: 'x', h: true}]})).body, [{m: 'x', h: true}]);
 });
 
 test('a serialized model holds manual text that hides the whitespace after it only as {m, a: true} outside the tail', () => {
   const json = plain(editedModel().toJSON());
   for (const item of [{m: 'x', a: false}, {m: 'x', a: 'yes'}]) {
-    assert.equal(emailModels.checkModel({...json, body: [item]}), null, JSON.stringify(item));
+    assert.equal(formats.checkModel({...json, body: [item]}), null, JSON.stringify(item));
   }
-  assert.equal(emailModels.checkModel({...json, tail: [{m: 'x', a: true}]}), null);
-  assert.deepEqual(plain(emailModels.checkModel({...json, body: [{m: 'x', a: true}]})).body, [{m: 'x', a: true}]);
+  assert.equal(formats.checkModel({...json, tail: [{m: 'x', a: true}]}), null);
+  assert.deepEqual(plain(formats.checkModel({...json, body: [{m: 'x', a: true}]})).body, [{m: 'x', a: true}]);
 });
 
 test('a serialized model that fails its check is not restored', () => {
@@ -398,17 +399,17 @@ test('a serialized model that fails its check is not restored', () => {
     {...json, subject: [{if: 'date', then: [{q: 1}], else: []}]}, {...json, subject: [{if: 'date', then: []}]}, {...json, extra: 1},
   ];
   for (const value of damaged) {
-    assert.equal(emailModels.checkModel(value), null, JSON.stringify(value));
+    assert.equal(formats.checkModel(value), null, JSON.stringify(value));
     assert.equal(emailModels.restoreModel(value, {}, emailText), null);
   }
   let deep = [];
   for (let level = 0; level < 100000; level++) deep = [{if: 'date', then: deep, else: []}];
-  assert.equal(emailModels.checkModel({...json, subject: deep}), null);
+  assert.equal(formats.checkModel({...json, subject: deep}), null);
 });
 
 test('the literal texts of a serialized model can be mapped, hidden branches included, bound values aside', () => {
   const json = JSON.parse(JSON.stringify(editedModel()));
-  const mapped = emailModels.mapModelText(json, value => value.toUpperCase());
+  const mapped = formats.mapModelText(json, value => value.toUpperCase());
   const restored = emailModels.restoreModel(mapped, {start: '09:00', ...oct2}, emailText);
   assert.deepEqual(text(restored), {subject: 'LATE October 2, 2026', body: 'HELLO.\n\nBYE.\n\nThanks,'});
   restored.follow({});
@@ -417,13 +418,13 @@ test('the literal texts of a serialized model can be mapped, hidden branches inc
 
 test('mapping the literal texts of a serialized model keeps manual text hiding the whitespace before it', () => {
   const json = plain(editedModel().toJSON());
-  const mapped = plain(emailModels.mapModelText({...json, body: [{t: 'a'}, {m: 'b', h: true}]}, value => value.toUpperCase()));
+  const mapped = plain(formats.mapModelText({...json, body: [{t: 'a'}, {m: 'b', h: true}]}, value => value.toUpperCase()));
   assert.deepEqual(mapped.body, [{t: 'A'}, {m: 'B', h: true}]);
 });
 
 test('mapping the literal texts of a serialized model keeps manual text hiding the whitespace after it', () => {
   const json = plain(editedModel().toJSON());
-  const mapped = plain(emailModels.mapModelText({...json, body: [{m: 'a', a: true}, {t: 'b'}]}, value => value.toUpperCase()));
+  const mapped = plain(formats.mapModelText({...json, body: [{m: 'a', a: true}, {t: 'b'}]}, value => value.toUpperCase()));
   assert.deepEqual(mapped.body, [{m: 'A', a: true}, {t: 'B'}]);
 });
 

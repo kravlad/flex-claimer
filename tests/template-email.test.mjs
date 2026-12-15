@@ -64,3 +64,11 @@ test('email appends station, details and the sign-off with the name when the bod
     'Hello.\n\nStation: DAX5\n\nDetails:\nLate van\n\nThanks,\nAnn');
   assert.equal(email('Subject', 'Hello.', {}).body, 'Hello.\n\nThanks,');
 });
+
+test('splitStartComma separates the trailing comma and the whitespace after it from the text', () => {
+  const split = text => ({...templating.forModel.splitStartComma(text)});
+  assert.deepEqual(split('Block on Oct 1, '), {text: 'Block on Oct 1', comma: ', '});
+  assert.deepEqual(split('Block on Oct 1,\n'), {text: 'Block on Oct 1', comma: ',\n'});
+  assert.deepEqual(split('Block on Oct 1'), {text: 'Block on Oct 1', comma: ''});
+  assert.deepEqual(split('Block, on Oct 1'), {text: 'Block, on Oct 1', comma: ''});
+});

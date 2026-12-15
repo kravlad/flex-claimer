@@ -4,9 +4,9 @@ import test from 'node:test';
 import {loadScripts} from './helpers/load-scripts.mjs';
 
 // Loads the module into its own realm with only the given web APIs, after the scripts the page loads
-// before it (the field formats come from templating.js, the model checks from email-model.js).
+// before it (the field formats come from templating.js, the model checks from email-model-format.js).
 function load(apis) {
-  const context = loadScripts(['vendor/handlebars.min.js', 'src/templating.js', 'src/email-model.js', 'src/own-templates.js', 'src/share-link.js'], apis);
+  const context = loadScripts(['vendor/handlebars.min.js', 'src/templating.js', 'src/email-model-format.js', 'src/email-model.js', 'src/own-templates.js', 'src/share-link.js'], apis);
   return context.FlexShareLink;
 }
 
@@ -86,7 +86,7 @@ test('an own template travels under the key of the built-in "Other issue" type',
   assert.equal(shareLink.ownTemplateKey, 'custom');
 });
 
-// A serialized email model (see FlexEmailModel.checkModel) with a condition, a value and manual text.
+// A serialized email model (see FlexEmailModelFormat.checkModel) with a condition, a value and manual text.
 const boundModel = {
   fields: ['date', 'start'],
   subject: [{t: 'Late '}, {v: 'date'}, {if: 'start', then: [{v: 'start', p: ', '}], else: [{m: 'no start, {{name}}'}]}],

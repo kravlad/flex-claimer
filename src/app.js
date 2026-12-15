@@ -90,12 +90,14 @@
   $('emailJeff').value=config.recipients.jeff.address;
   $('emailCustom').value=preferences.addresses?.custom ?? '';
   language=preferences.language || 'en';
+  // The causes of the notice that offers "Update from template": none while it is closed, template when the template
+  // changed after manual edits, details when the fields changed under textOnlyEdits.
+  const PendingCause=Object.freeze({none:'',template:'template',details:'details'});
   // email: the email model of the email (see FlexEmailModel.emailModel), whose bound values follow the fields.
-  // pending: the cause of the open notice, '' for none, 'template' when the template changed after manual edits, or
-  // 'details' when the fields changed under editsWithoutBoundValues: the notice offers "Update from template" and sending waits for
-  // it. editsWithoutBoundValues: true while the manual edits came from a share link without bound values, so the email cannot
+  // pending: the PendingCause of the open notice; while it is not none, sending waits for "Update from template".
+  // textOnlyEdits: true while the manual edits came from a share link without bound values, so the email cannot
   // follow its fields.
-  let email, pending = '', editsWithoutBoundValues = false;
+  let email, pending = PendingCause.none, textOnlyEdits = false;
   // True while the custom address input holds an address opened from a share link: it is for this page only,
   // so saving keeps the previously saved address until the recipient edits the input.
   let linkAddress = false;
@@ -174,39 +176,44 @@
   }
   // Builds a new email without manual edits from the working template and the field inputs, so every value is bound.
   function render(){
-    email=FlexEmailModel.emailModel(workingTemplate,fieldValues(),emailText);editsWithoutBoundValues=false;showDraft();
-    pending='';$('pendingNotice').hidden=true;setUiText('error','');setUiText('actionStatus','');
+    email=FlexEmailModel.emailModel(workingTemplate,fieldValues(),emailText);textOnlyEdits=false;showDraft();
+    pending=PendingCause.none;$('pendingNotice').hidden=true;setUiText('error','');setUiText('actionStatus','');
     writeShareLink();
   }
   // Sets the text of the open notice (error false) or of the send error (error true) by pending: the template
-  // text when the template changed, else the details text, which only a field change of editsWithoutBoundValues leaves open.
+  // text when the template changed, else the details text, which only a field change of textOnlyEdits leaves open.
   function setPendingText(error){
-    const template=pending==='template';
+    const template=pending===PendingCause.template;
     if(error)setUiText('error',template?'The template has changed. Select “Update from template”, then review the email.':'The details have changed. Select “Update from template”, then review the email.');
     else setUiText('pendingText',template?'The template has changed. Update the email to use it. This will replace your manual edits.':'The block details have changed. Update the email to use them. This will replace your manual edits.');
   }
-  // Shows the notice that offers "Update from template" and keeps sending until then. cause is 'template' or
-  // 'details'; an open 'template' notice stays, as a template change wins over a details change.
+  // Shows the notice that offers "Update from template" and keeps sending until then. cause is PendingCause.template or
+  // PendingCause.details; an open template notice stays, as a template change wins over a details change.
   function showPending(cause){
-    if(pending!=='template')pending=cause;
+    if(pending!==PendingCause.template)pending=cause;
     $('pendingNotice').hidden=false;setPendingText(false);
   }
   // The email's bound values follow the field inputs and the email is shown.
   function followFields(){email.follow(fieldValues());showDraft();}
+  // The start of every change of the template or the fields: clears the action status and builds an email without
+  // manual edits again. Returns true when it did, so the caller has nothing left to do; false for an edited email.
+  function renderUnlessEdited(){
+    setUiText('actionStatus','');
+    if(email.edited)return false;
+    render();return true;
+  }
   // After a change of the template (or the fields it set): an email without manual edits is built again; one with
   // manual edits is kept, follows the fields and shows the notice.
   function parametersChanged(){
-    setUiText('actionStatus','');
-    if(!email.edited){render();return;}
-    if(!editsWithoutBoundValues)followFields();
-    showPending('template');
+    if(renderUnlessEdited())return;
+    if(!textOnlyEdits)followFields();
+    showPending(PendingCause.template);
   }
   // After a field change the email's bound values follow the fields; manual edits without bound values only show the
   // notice.
   function fieldsChanged(){
-    setUiText('actionStatus','');
-    if(!email.edited)render();
-    else if(editsWithoutBoundValues)showPending('details');
+    if(renderUnlessEdited())return;
+    if(textOnlyEdits)showPending(PendingCause.details);
     else followFields();
   }
   function fieldChanged(event){editedFields.add(event.target.dataset.fieldKey||event.target.id);event.target.setCustomValidity('');fieldsChanged();}
@@ -274,7 +281,7 @@
     $(id).addEventListener('beforeinput',()=>{selection={start:$(id).selectionStart,end:$(id).selectionEnd};});
     $(id).addEventListener('input',event=>{
       const range=FlexEmailModel.editRange(email.text()[id],$(id).value,selection,event.inputType);selection=undefined;
-      email.edit(id,range.start,range.end,range.text);
+      email.edit(id,range);
       showDraftState();setUiText('error','');setUiText('actionStatus','');
     });
   }
@@ -297,7 +304,7 @@
       $('error').scrollIntoView({block:'center'});
       return false;
     }
-    if(pending){setPendingText(true);$('regenerate').focus();return false;}
+    if(pending!==PendingCause.none){setPendingText(true);$('regenerate').focus();return false;}
     if(!email.edited)render();
     if(!$('subject').value.trim()||!$('body').value.trim()){setUiText('error','Enter an email subject and body.');return false;}
     if(FlexTemplating.leftVariables($('subject').value+'\n'+$('body').value).length){setUiText('error','The email still contains template variables. Replace them with actual values.');return false;}
@@ -345,7 +352,7 @@
     const state={template,fields};
     if(email.edited){
       state.edits={subject,body};
-      if(!editsWithoutBoundValues)state.edits.model=FlexShareLink.replaceModelName(email.toJSON(),$('name').value);
+      if(!textOnlyEdits)state.edits.model=FlexShareLink.replaceModelName(email.toJSON(),$('name').value);
     }
     state.recipients={support:$('sendSupport').checked,jeff:$('sendJeff').checked,custom:$('sendCustom').checked,address:$('emailCustom').value};
     state.email={to:uniqueAddresses(selectedRecipientInputs()),subject,body};
@@ -418,8 +425,8 @@
     // Manual edits with their bound values follow this page's fields, its saved name included; without them (a link
     // made before bound values, or a model that failed its check) they open as text.
     if(edits){
-      editsWithoutBoundValues=!edits.model;
-      email=editsWithoutBoundValues?FlexEmailModel.textModel(FlexShareLink.fillName(edits.subject,name),FlexShareLink.fillName(edits.body,name)):
+      textOnlyEdits=!edits.model;
+      email=textOnlyEdits?FlexEmailModel.textModel(FlexShareLink.fillName(edits.subject,name),FlexShareLink.fillName(edits.body,name)):
         FlexEmailModel.restoreModel(FlexShareLink.fillModelName(edits.model,name),fieldValues(),emailText);
       showDraft();
     }
