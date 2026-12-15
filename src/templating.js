@@ -76,6 +76,13 @@
     return null;
   }
 
+  // Splits the comma (and the whitespace after it) off the end of the content before a {{start}} reference: render()
+  // drops it for an empty start. Returns the text without it and the removed part ('' when there is none).
+  function splitStartComma(text) {
+    const comma = /,\s*$/.exec(text);
+    return comma ? {text: text.slice(0, comma.index), comma: comma[0]} : {text, comma: ''};
+  }
+
   // Defaults initialize form fields; they never replace an explicitly empty value.
   function render(source, data, {omitEmptyStartComma = false} = {}) {
     const ast = root.Handlebars.parse(source);
@@ -85,7 +92,7 @@
       if (omitEmptyStartComma && !data.start && baseVariable(node.path.original) === 'start') {
         const previous = body[index - 1];
         if (previous?.type === 'ContentStatement') {
-          previous.value = previous.value.replace(/,\s*$/, '');
+          previous.value = splitStartComma(previous.value).text;
           previous.original = previous.value;
         }
       }
@@ -139,12 +146,10 @@
     return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
   }
 
-  // The email a template generates from raw field values by key (as the inputs hold them: date YYYY-MM-DD, times
-  // HH:mm), as the form shows it: only the fields the template uses count, text fields are trimmed, date and times are
-  // written in US English and joined into block and blockStart, and the body gets the station, the details and the sign-off from
-  // emailText (see config.json) when the template uses those values but its body does not place them.
-  function email(template, values, emailText) {
-    const used = new Set(fields(template.subject, template.body).visible);
+  // The values a template's variables take, by variable name, from raw field values by key (as the inputs hold them:
+  // date YYYY-MM-DD, times HH:mm): only the fields in `used` (the keys the template uses) count, text fields are
+  // trimmed, date and times are written in US English and joined into block and blockStart.
+  function emailData(used, values, emailText) {
     const value = key => used.has(key) ? values[key] ?? '' : '';
     const startValue = value('start'), endValue = value('end');
     const date = formatDate(value('date')), start = formatTime(startValue), end = formatTime(endValue);
@@ -154,11 +159,42 @@
     const blockStart = [date, start && `${emailText.startingAt} ${start}`].filter(Boolean).join(', ');
     const data = {date, start, end, block, blockStart, station: value('station').trim(), name: value('name').trim(), details: value('details').trim()};
     for (const key of used) if (!variables.includes(key)) data[key] = value(key).trim();
-    const subject = render(template.subject, data, {omitEmptyStartComma: true});
+    return data;
+  }
+
+  // The variable values for a subject: the subject is one line (the form shows it in a one-line input, which drops
+  // line breaks), so each line break of a value (a multi-line details text, for example) becomes a space.
+  const subjectData = data => Object.fromEntries(Object.entries(data).map(([key, value]) => [key, value.replace(/\r\n|\r|\n/g, ' ')]));
+
+  // The lines the app adds to the end of an email body, in order: the station, the details and the sign-off, each
+  // added when the template's body does not place its value itself. One table, in the order of the lines: each entry
+  // has its kind, the variable (place) whose placement in the body suppresses the line, and the text of the line for
+  // the given variable values: the station and the details only while they have a value, the sign-off (from
+  // emailText, see config.json) always, with the name under it while there is one.
+  const addedLineKinds = [
+    {kind: 'station', place: 'station', text: (data, emailText) => data.station ? `\n\n${emailText.stationLabel} ${data.station}` : ''},
+    {kind: 'details', place: 'details', text: (data, emailText) => data.details ? `\n\n${emailText.detailsLabel}\n${data.details}` : ''},
+    {kind: 'signoff', place: 'name', text: (data, emailText) => `\n\n${emailText.signoff}${data.name ? '\n' + data.name : ''}`},
+  ];
+
+  // The kinds (strings) of the lines to add to the given body, in order of addedLineKinds.
+  function addedLines(body) {
+    return addedLineKinds.filter(({place}) => !interpolates(body, place)).map(({kind}) => kind);
+  }
+
+  // The text of an added line of the given kind (see addedLineKinds).
+  function addedText(kind, data, emailText) {
+    return addedLineKinds.find(entry => entry.kind === kind).text(data, emailText);
+  }
+
+  // The email a template generates from raw field values by key (see emailData), as the form shows it: the body is
+  // trimmed and gets the station, the details and the sign-off from emailText when the template uses those values but
+  // its body does not place them (see addedText).
+  function email(template, values, emailText) {
+    const data = emailData(new Set(fields(template.subject, template.body).visible), values, emailText);
+    const subject = render(template.subject, subjectData(data), {omitEmptyStartComma: true});
     let body = render(template.body, data, {omitEmptyStartComma: true}).trim();
-    if (data.station && !interpolates(template.body, 'station')) body += `\n\n${emailText.stationLabel} ${data.station}`;
-    if (data.details && !interpolates(template.body, 'details')) body += `\n\n${emailText.detailsLabel}\n${data.details}`;
-    if (!interpolates(template.body, 'name')) body += `\n\n${emailText.signoff}${data.name ? '\n' + data.name : ''}`;
+    for (const kind of addedLines(template.body)) body += addedText(kind, data, emailText);
     return {subject, body};
   }
 
@@ -168,5 +204,7 @@
     return [...new Set(text.match(/\{\{[^{}]+\}\}/g))];
   }
 
-  root.FlexTemplating = {variables, check, render, fields, interpolates, validDefault, email, leftVariables};
+  // variables, check, render, fields, interpolates, validDefault, email and leftVariables are the public API. forModel holds
+  // helpers used only by email-model.js (FlexEmailModel) and email-model-format.js (FlexEmailModelFormat); it is not public API.
+  root.FlexTemplating = {variables, check, render, fields, interpolates, validDefault, email, leftVariables, forModel: {derived, blockHelpers, baseVariable, validVariable, emailData, subjectData, addedLineKinds, addedLines, addedText, splitStartComma}};
 })(window);

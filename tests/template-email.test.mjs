@@ -45,6 +45,11 @@ test('email drops the comma before an empty start time', () => {
   assert.equal(email('{{date}}, {{start}}', '{{name}}', {date: '2026-10-01'}).subject, 'October 1, 2026');
 });
 
+test('email writes each line break of a value in the subject as a space, as a one-line subject holds it', () => {
+  assert.deepEqual(email('Late: {{details}}', '{{details}}', {details: 'Line one\nLine two\r\nLine three'}),
+    {subject: 'Late: Line one Line two Line three', body: 'Line one\nLine two\r\nLine three\n\nThanks,'});
+});
+
 test('email ignores values of fields the template does not use and trims the text fields it uses', () => {
   assert.deepEqual(email('Block {{station}}', 'Hi.\n\n{{name}}', {station: ' DAX5 ', details: 'Hidden', date: '2026-10-01', name: 'Ann'}),
     {subject: 'Block DAX5', body: 'Hi.\n\nAnn\n\nStation: DAX5'});
@@ -58,4 +63,12 @@ test('email appends station, details and the sign-off with the name when the bod
   assert.equal(email('{{station}} {{details}} {{name}}', 'Hello.', {station: 'DAX5', details: 'Late van', name: 'Ann'}).body,
     'Hello.\n\nStation: DAX5\n\nDetails:\nLate van\n\nThanks,\nAnn');
   assert.equal(email('Subject', 'Hello.', {}).body, 'Hello.\n\nThanks,');
+});
+
+test('splitStartComma separates the trailing comma and the whitespace after it from the text', () => {
+  const split = text => ({...templating.forModel.splitStartComma(text)});
+  assert.deepEqual(split('Block on Oct 1, '), {text: 'Block on Oct 1', comma: ', '});
+  assert.deepEqual(split('Block on Oct 1,\n'), {text: 'Block on Oct 1', comma: ',\n'});
+  assert.deepEqual(split('Block on Oct 1'), {text: 'Block on Oct 1', comma: ''});
+  assert.deepEqual(split('Block, on Oct 1'), {text: 'Block, on Oct 1', comma: ''});
 });

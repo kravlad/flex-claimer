@@ -90,7 +90,14 @@
   $('emailJeff').value=config.recipients.jeff.address;
   $('emailCustom').value=preferences.addresses?.custom ?? '';
   language=preferences.language || 'en';
-  let edited = false, pending = false;
+  // The causes of the notice that offers "Update from template": none while it is closed, template when the template
+  // changed after manual edits, details when the fields changed under textOnlyEdits.
+  const PendingCause=Object.freeze({none:'',template:'template',details:'details'});
+  // email: the email model of the email (see FlexEmailModel.emailModel), whose bound values follow the fields.
+  // pending: the PendingCause of the open notice; while it is not none, sending waits for "Update from template".
+  // textOnlyEdits: true while the manual edits came from a share link without bound values, so the email cannot
+  // follow its fields.
+  let email, pending = PendingCause.none, textOnlyEdits = false;
   // True while the custom address input holds an address opened from a share link: it is for this page only,
   // so saving keeps the previously saved address until the recipient edits the input.
   let linkAddress = false;
@@ -156,19 +163,60 @@
     timeRow.hidden=!activeFields.has('start')&&!activeFields.has('end');
     timeRow.classList.toggle('single-field',activeFields.has('start')!==activeFields.has('end'));
   }
-  // Regenerates the subject and body from the working template and the field inputs (see FlexTemplating.email).
-  function render(){
-    const {subject,body}=FlexTemplating.email(workingTemplate,Object.fromEntries([...fieldInputs].map(([key,input])=>[key,input.value])),emailText);
+  // The raw values of the field inputs by key, as FlexEmailModel.emailModel takes them.
+  function fieldValues(){return Object.fromEntries([...fieldInputs].map(([key,input])=>[key,input.value]));}
+  // Shows the badge and "Update from template" next to the subject and body for the state of the email.
+  function showDraftState(){setUiText('draftBadge',email.edited?'Edited by you':'Template');$('resetEdits').hidden=!email.edited;}
+  // Shows the email's subject and body, and the badge and "Update from template" next to it for its state.
+  function showDraft(){
+    const {subject,body}=email.text();
     $('subject').value=subject;
     $('body').value=body;
-    edited=false;pending=false;$('pendingNotice').hidden=true;setUiText('draftBadge','Template');setUiText('error','');setUiText('actionStatus','');
+    showDraftState();
+  }
+  // Builds a new email without manual edits from the working template and the field inputs, so every value is bound.
+  function render(){
+    email=FlexEmailModel.emailModel(workingTemplate,fieldValues(),emailText);textOnlyEdits=false;showDraft();
+    pending=PendingCause.none;$('pendingNotice').hidden=true;setUiText('error','');setUiText('actionStatus','');
     writeShareLink();
   }
-  function parametersChanged(){
-    setUiText('actionStatus','');
-    if(edited){pending=true;$('pendingNotice').hidden=false;}else render();
+  // Sets the text of the open notice (error false) or of the send error (error true) by pending: the template
+  // text when the template changed, else the details text, which only a field change of textOnlyEdits leaves open.
+  function setPendingText(error){
+    const template=pending===PendingCause.template;
+    if(error)setUiText('error',template?'The template has changed. Select “Update from template”, then review the email.':'The details have changed. Select “Update from template”, then review the email.');
+    else setUiText('pendingText',template?'The template has changed. Update the email to use it. This will replace your manual edits.':'The block details have changed. Update the email to use them. This will replace your manual edits.');
   }
-  function fieldChanged(event){editedFields.add(event.target.dataset.fieldKey||event.target.id);event.target.setCustomValidity('');parametersChanged();}
+  // Shows the notice that offers "Update from template" and keeps sending until then. cause is PendingCause.template or
+  // PendingCause.details; an open template notice stays, as a template change wins over a details change.
+  function showPending(cause){
+    if(pending!==PendingCause.template)pending=cause;
+    $('pendingNotice').hidden=false;setPendingText(false);
+  }
+  // The email's bound values follow the field inputs and the email is shown.
+  function followFields(){email.follow(fieldValues());showDraft();}
+  // The start of every change of the template or the fields: clears the action status and builds an email without
+  // manual edits again. Returns true when it did, so the caller has nothing left to do; false for an edited email.
+  function renderUnlessEdited(){
+    setUiText('actionStatus','');
+    if(email.edited)return false;
+    render();return true;
+  }
+  // After a change of the template (or the fields it set): an email without manual edits is built again; one with
+  // manual edits is kept, follows the fields and shows the notice.
+  function parametersChanged(){
+    if(renderUnlessEdited())return;
+    if(!textOnlyEdits)followFields();
+    showPending(PendingCause.template);
+  }
+  // After a field change the email's bound values follow the fields; manual edits without bound values only show the
+  // notice.
+  function fieldsChanged(){
+    if(renderUnlessEdited())return;
+    if(textOnlyEdits)showPending(PendingCause.details);
+    else followFields();
+  }
+  function fieldChanged(event){editedFields.add(event.target.dataset.fieldKey||event.target.id);event.target.setCustomValidity('');fieldsChanged();}
   // Enables or disables both save buttons: a template that fails the check cannot be saved either way.
   function setSaveEnabled(enabled){for(const id of ['saveOwnTemplate','saveAsTemplate'])$(id).disabled=!enabled;}
   // Loads the active template into the editor and the working copy and rebuilds the fields; shows the own template's (or a
@@ -226,16 +274,26 @@
   // Puts the editor and the working copy back to the active template; the email follows as after an edit.
   $('discardTemplateEdits').addEventListener('click',()=>{loadEditor();parametersChanged();});
   for(const id of fieldIds)$(id).addEventListener('input',fieldChanged);
-  for(const id of ['subject','body'])$(id).addEventListener('input',()=>{edited=true;setUiText('draftBadge','Edited by you');setUiText('error','');setUiText('actionStatus','');});
+  // Each input in the subject or the body is a manual edit of the draft. Its range comes from the selection the edit
+  // event changes, recorded before the input (see FlexEmailModel.editRange).
+  for(const id of ['subject','body']){
+    let selection;
+    $(id).addEventListener('beforeinput',()=>{selection={start:$(id).selectionStart,end:$(id).selectionEnd};});
+    $(id).addEventListener('input',event=>{
+      const range=FlexEmailModel.editRange(email.text()[id],$(id).value,selection,event.inputType);selection=undefined;
+      email.edit(id,range);
+      showDraftState();setUiText('error','');setUiText('actionStatus','');
+    });
+  }
   $('name').addEventListener('change',savePreferences);
-  for(const {checkbox,email} of recipientRows){
+  for(const {checkbox,email:emailInput} of recipientRows){
     $(checkbox).addEventListener('change',()=>{updateRecipientHint();setUiText('error','');setUiText('actionStatus','');});
-    $(email).addEventListener('input',()=>{updateRecipientHint();setUiText('error','');setUiText('actionStatus','');});
-    $(email).addEventListener('change',()=>{$(email).value=$(email).value.trim();updateRecipientHint();savePreferences();});
+    $(emailInput).addEventListener('input',()=>{updateRecipientHint();setUiText('error','');setUiText('actionStatus','');});
+    $(emailInput).addEventListener('change',()=>{$(emailInput).value=$(emailInput).value.trim();updateRecipientHint();savePreferences();});
   }
   $('emailCustom').addEventListener('input',()=>{linkAddress=false;});
   $('language').addEventListener('change',()=>{language=$('language').value==='en'?'en':'ru';applyLanguage();savePreferences();});
-  $('regenerate').addEventListener('click',render);
+  for(const id of ['regenerate','resetEdits'])$(id).addEventListener('click',render);
   function validate(){
     setUiText('error','');
     for(const input of fieldInputs.values()){
@@ -246,8 +304,8 @@
       $('error').scrollIntoView({block:'center'});
       return false;
     }
-    if(pending){setUiText('error','The details have changed. Select “Update from template”, then review the email.');$('regenerate').focus();return false;}
-    if(!edited)render();
+    if(pending!==PendingCause.none){setPendingText(true);$('regenerate').focus();return false;}
+    if(!email.edited)render();
     if(!$('subject').value.trim()||!$('body').value.trim()){setUiText('error','Enter an email subject and body.');return false;}
     if(FlexTemplating.leftVariables($('subject').value+'\n'+$('body').value).length){setUiText('error','The email still contains template variables. Replace them with actual values.');return false;}
     return true;
@@ -292,7 +350,10 @@
     for(const field of editedFields)if(field!=='name')fields[field]=withoutName(fieldInputs.get(field).value);
     const subject=withoutName($('subject').value),body=withoutName($('body').value);
     const state={template,fields};
-    if(edited)state.edits={subject,body};
+    if(email.edited){
+      state.edits={subject,body};
+      if(!textOnlyEdits)state.edits.model=FlexShareLink.replaceModelName(email.toJSON(),$('name').value);
+    }
     state.recipients={support:$('sendSupport').checked,jeff:$('sendJeff').checked,custom:$('sendCustom').checked,address:$('emailCustom').value};
     state.email={to:uniqueAddresses(selectedRecipientInputs()),subject,body};
     return state;
@@ -361,7 +422,14 @@
       editedFields.add(key);fieldInputs.get(key).value=FlexShareLink.fillName(value,name);
     }
     loadEditor();render();
-    if(edits){$('subject').value=FlexShareLink.fillName(edits.subject,name);$('body').value=FlexShareLink.fillName(edits.body,name);edited=true;setUiText('draftBadge','Edited by you');}
+    // Manual edits with their bound values follow this page's fields, its saved name included; without them (a link
+    // made before bound values, or a model that failed its check) they open as text.
+    if(edits){
+      textOnlyEdits=!edits.model;
+      email=textOnlyEdits?FlexEmailModel.textModel(FlexShareLink.fillName(edits.subject,name),FlexShareLink.fillName(edits.body,name)):
+        FlexEmailModel.restoreModel(FlexShareLink.fillModelName(edits.model,name),fieldValues(),emailText);
+      showDraft();
+    }
     if(recipients){
       $('sendSupport').checked=recipients.support;$('sendJeff').checked=recipients.jeff;$('sendCustom').checked=recipients.custom;
       $('emailCustom').value=recipients.address;linkAddress=true;updateRecipientHint();

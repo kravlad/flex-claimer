@@ -55,7 +55,7 @@ const emailTextKeys = ['overnight', 'endingAt', 'startingAt', 'stationLabel', 'd
 // and short link texts can be checked for translations.
 const context = vm.createContext({URL});
 context.window = context;
-for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/own-templates.js', 'src/share-link.js', 'src/short-link.js']) {
+for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/email-model-format.js', 'src/email-model.js', 'src/own-templates.js', 'src/share-link.js', 'src/short-link.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, {filename: file});
 }
 const {check} = context.FlexTemplating;

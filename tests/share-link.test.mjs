@@ -4,9 +4,9 @@ import test from 'node:test';
 import {loadScripts} from './helpers/load-scripts.mjs';
 
 // Loads the module into its own realm with only the given web APIs, after the scripts the page loads
-// before it (the field formats come from templating.js).
+// before it (the field formats come from templating.js, the model checks from email-model-format.js).
 function load(apis) {
-  const context = loadScripts(['vendor/handlebars.min.js', 'src/templating.js', 'src/own-templates.js', 'src/share-link.js'], apis);
+  const context = loadScripts(['vendor/handlebars.min.js', 'src/templating.js', 'src/email-model-format.js', 'src/email-model.js', 'src/own-templates.js', 'src/share-link.js'], apis);
   return context.FlexShareLink;
 }
 
@@ -86,12 +86,24 @@ test('an own template travels under the key of the built-in "Other issue" type',
   assert.equal(shareLink.ownTemplateKey, 'custom');
 });
 
+// A serialized email model (see FlexEmailModelFormat.checkModel) with a condition, a value and manual text.
+const boundModel = {
+  fields: ['date', 'start'],
+  subject: [{t: 'Late '}, {v: 'date'}, {if: 'start', then: [{v: 'start', p: ', '}], else: [{m: 'no start, {{name}}'}]}],
+  body: [{m: 'Sorry'}],
+  tail: [{add: 'signoff'}],
+};
 const parts = [
   ['a custom template with its own subject and body', {template: {key: 'custom', subject: 'Late {{date}}', body: 'Hi, {{name}}'}}],
   ['an own template with its name, subject and body', {template: {key: 'custom', name: 'Мой шаблон 🚚', subject: 'Late {{date}}', body: 'Hi'}}],
   ['an own template with its name, id, subject and body', {template: {key: 'custom', name: 'Gate code', id: '0123456789abcdef', subject: 'Late', body: 'Hi'}}],
   ['fields with standard and custom keys', {fields: {date: '2026-10-01', start: '09:00', end: '', station: 'DXX1', details: 'Gate 3', route_id: 'R7'}}],
   ['manual edits of the subject and body', {edits: {subject: 'Late today', body: 'Sorry, {{name}}'}}],
+  ['manual edits with their bound values', {edits: {subject: 'Late October 1, 2026', body: 'Sorry\n\nThanks,', model: boundModel}}],
+  ['manual text that hides the whitespace before it', {edits: {subject: 'Late October 1, 2026', body: 'Hi. Sorry\n\nThanks,',
+    model: {...boundModel, body: [{t: 'Hi.\n'}, {unless: 'start', then: [{t: 'No start.\n'}], else: []}, {m: ' Sorry', h: true}]}}}],
+  ['manual text that hides the whitespace after it', {edits: {subject: 'Late October 1, 2026', body: 'Note: Started.\nHi.\n\nThanks,',
+    model: {...boundModel, body: [{m: 'Note: ', a: true}, {if: 'start', then: [{t: '\n'}, {t: 'Started.\n'}], else: []}, {t: '\nHi.'}]}}}],
   ['recipients', {recipients: {support: true, jeff: false, custom: true, address: 'lead@example.com'}}],
   ['the generated email', {email: {to: ['support@example.com', 'lead@example.com'], subject: 'Late', body: 'Hi'}}],
   ['Cyrillic and emoji text', {email: {to: ['support@example.com'], subject: 'Опоздание 🚚', body: 'Привет, {{name}} 👋'}}],
@@ -248,6 +260,31 @@ test('invalid manual edits are dropped with an edits problem while the other par
   }
 });
 
+test('damaged bound values of manual edits are dropped on their own while the manual edits open as text', async () => {
+  for (const model of [null, 'model', {...boundModel, subject: [{v: 'not a name'}]}, {...boundModel, tail: [{t: 'x'}]}]) {
+    assert.deepEqual(await decodeWith('edits', {subject: 'Late', body: 'Hi', model}),
+      {state: {...validState, edits: {subject: 'Late', body: 'Hi'}}, problems: [{part: 'boundValues'}]}, JSON.stringify(model));
+  }
+});
+
+test('the bound values of manual edits keep only their known properties', async () => {
+  const model = {...boundModel, extra: 1};
+  assert.deepEqual(await decodeWith('edits', {subject: 'Late', body: 'Hi', model, more: 2}),
+    {state: {...validState, edits: {subject: 'Late', body: 'Hi'}}, problems: [{part: 'boundValues'}]});
+  assert.deepEqual(await decodeWith('edits', {subject: 'Late', body: 'Hi', model: boundModel, more: 2}),
+    {state: {...validState, edits: {subject: 'Late', body: 'Hi', model: boundModel}}, problems: []});
+});
+
+test('the sender\'s name becomes the placeholder in the literal text of bound values, and the receiver\'s name fills it', () => {
+  const sent = plain(shareLink.replaceModelName({...boundModel, body: [{m: 'Sorry, Ann'}, {if: 'start', then: [{t: 'Ann '}], else: []}]}, ' Ann '));
+  assert.deepEqual(sent.body, [{m: 'Sorry, {{name}}'}, {if: 'start', then: [{t: '{{name}} '}], else: []}]);
+  assert.deepEqual(sent.subject, boundModel.subject);
+  const opened = plain(shareLink.fillModelName(sent, 'Bo'));
+  assert.deepEqual(opened.body, [{m: 'Sorry, Bo'}, {if: 'start', then: [{t: 'Bo '}], else: []}]);
+  assert.deepEqual(opened.subject[2].else, [{m: 'no start, Bo'}]);
+  assert.deepEqual(plain(shareLink.fillModelName(sent, '')), sent);
+});
+
 test('invalid recipients are dropped with a recipients problem while the other parts open', async () => {
   const valid = validState.recipients;
   const invalid = [null, true, [], {...valid, support: 'yes'}, {...valid, jeff: 1}, {...valid, custom: null}, {...valid, address: false},
@@ -387,7 +424,7 @@ test('texts holds the English notices for unreadable links and template notes, t
       templateUpdated: 'The template was updated after this link was made. The email may differ from what the sender saw.',
       typeRemoved: 'The issue type from this link no longer exists. Its template opened as “Other issue”.',
     },
-    parts: {template: 'template', fields: 'field values', edits: 'manual edits', recipients: 'recipients', email: 'generated email'},
+    parts: {template: 'template', fields: 'field values', edits: 'manual edits', recipients: 'recipients', email: 'generated email', boundValues: 'bound values'},
     field: 'field “{key}”',
     partly: 'Some parts of this link could not be restored: ',
     copied: {

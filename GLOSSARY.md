@@ -40,6 +40,18 @@ _Avoid_: Complaint, letter, template text
 The text of an email without its recipients and subject; it is what the driver copies as text or shares to another app.
 _Avoid_: Template text, complaint text
 
+**Manual edit**:
+A change the driver makes to an email's subject or email body itself, not to its
+template or fields.
+_Avoid_: Template edit, draft edit
+
+**Bound value**:
+A part of an email that a field fills in: a variable's value, a paragraph a condition
+shows, or the line the app adds for the station, the details or the sign-off. It
+follows its field even in an email with manual edits, until a manual edit changes
+that part itself.
+_Avoid_: Live part, field text, placeholder
+
 ### Sharing
 
 **Share link**:
