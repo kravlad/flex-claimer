@@ -12,6 +12,7 @@
   "emailText": {
     "overnight": "ending the following day",
     "endingAt": "ending at",
+    "startingAt": "starting at",
     "stationLabel": "Station:",
     "detailsLabel": "Additional details:",
     "signoff": "Thank you,"

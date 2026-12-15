@@ -1,16 +1,8 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import vm from 'node:vm';
-import {fileURLToPath} from 'node:url';
 import test from 'node:test';
+import {loadScripts} from './helpers/load-scripts.mjs';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
-const context = vm.createContext({});
-context.window = context;
-for (const file of ['vendor/handlebars.min.js', 'src/templating.js']) {
-  vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, {filename: file});
-}
+const context = loadScripts(['vendor/handlebars.min.js', 'src/templating.js']);
 
 const cases = [
   ['no variables', 'Request', 'Hello support.', [], []],
@@ -20,6 +12,7 @@ const cases = [
   ['station only', 'Request', '{{station}}', ['station'], []],
   ['name only', '{{name}}', 'Hello support.', ['name'], []],
   ['details only', 'Request', '{{details}}', ['details'], []],
+  ['blockStart includes date and start but not end', 'Request', '{{blockStart}}', ['date', 'start'], []],
   ['block includes date and both times', 'Request', '{{block}}', ['date', 'start', 'end'], []],
   ['subject and body are combined without duplicates', '{{name}} {{start}}', '{{name}} {{station}}', ['start', 'station', 'name'], []],
   ['conditional variable without interpolation', 'Request', '{{#unless start}}Time unknown.{{/unless}}', ['start'], []],
@@ -30,6 +23,7 @@ const cases = [
   ['whitespace and unescaped interpolation', 'Request', '{{ name }} {{{details}}}', ['name', 'details'], []],
   ['required date', '{{req:date}}', 'Hello support.', ['date'], ['date']],
   ['required block requires all its fields', 'Request', '{{req:block}}', ['date', 'start', 'end'], ['date', 'start', 'end']],
+  ['required blockStart requires date and start', 'Request', '{{req:blockStart}}', ['date', 'start'], ['date', 'start']],
   ['required wins across subject and body', '{{date}}', '{{req:date}} {{date}}', ['date'], ['date']],
   ['one required time leaves other block fields optional', '{{req:start}}', '{{block}}', ['date', 'start', 'end'], ['start']],
   ['required condition parameter', 'Request', '{{#if req:station}}Known station.{{/if}}', ['station'], ['station']],
@@ -53,7 +47,7 @@ for (const [name, subject, body, visible, required] of cases) {
 }
 
 const data = {date: 'October 1, 2026', start: '9:00 AM', end: '1:00 PM',
-  block: 'October 1, 2026, 9:00 AM–1:00 PM', station: 'TEST1', name: 'Test Driver', details: 'A & B'};
+  block: 'October 1, 2026, 9:00 AM–1:00 PM', blockStart: 'October 1, 2026, starting at 9:00 AM', station: 'TEST1', name: 'Test Driver', details: 'A & B'};
 for (const key of context.FlexTemplating.variables) {
   test(`required ${key} is accepted and renders the same value as the plain variable`, () => {
     const source = `{{${key}}} | {{req:${key}}}`;

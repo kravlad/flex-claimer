@@ -6,7 +6,7 @@ subject: Remove package not received standing entry — {{req:date}}, {{start}}
 ---
 Hello Amazon Flex Support,
 
-I am disputing an entry in my standing stating that a customer did not receive a package I delivered during my block on {{date}}{{#if start}}, starting at {{start}}{{/if}}.
+I am disputing an entry in my standing stating that a customer did not receive a package I delivered during my block on {{blockStart}}.
 
 I delivered the package to the address shown in the app and checked the address twice before completing the delivery. I followed the delivery instructions and left the package at the door or at the location specified by the customer.
 

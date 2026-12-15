@@ -1,17 +1,14 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import vm from 'node:vm';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
+import {loadScripts} from './helpers/load-scripts.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 // Loads the module into its own realm with only the given web APIs.
 function load(apis) {
-  const context = vm.createContext({...apis});
-  context.window = context;
-  vm.runInContext(fs.readFileSync(path.join(root, 'src/short-link.js'), 'utf8'), context, {filename: 'src/short-link.js'});
-  return context.FlexShortLink;
+  return loadScripts(['src/short-link.js'], apis).FlexShortLink;
 }
 
 // Values from the module's realm are compared as plain JSON data.
