@@ -4,21 +4,15 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {loadScripts} from './helpers/load-scripts.mjs';
+import {readTemplates} from './helpers/templates.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const context = loadScripts(['vendor/handlebars.min.js', 'src/templating.js']);
 const templating = context.FlexTemplating;
 const {emailText} = JSON.parse(fs.readFileSync(path.join(root, 'config.json'), 'utf8'));
-const templatesDir = path.join(root, 'templates');
-const files = fs.readdirSync(templatesDir, {recursive: true}).filter(file => file.endsWith('.md')).sort();
 
 // The built-in templates that use the date anywhere, in the subject or the body.
-const dated = files.map(file => {
-  const source = fs.readFileSync(path.join(templatesDir, file), 'utf8');
-  const [, frontMatter, body] = source.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
-  const subject = frontMatter.match(/^subject: (.*)$/m)?.[1] ?? '';
-  return {file, subject, body};
-}).filter(({subject, body}) => templating.fields(subject, body).visible.includes('date'));
+const dated = readTemplates().filter(({subject, body}) => templating.fields(subject, body).visible.includes('date'));
 
 test('built-in templates that use the date are found', () => {
   assert.ok(dated.length > 0);
