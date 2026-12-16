@@ -63,3 +63,12 @@ None.
 ## Suggested skills
 
 `code-review`, `review-feedback`, `code-quality`.
+
+## Review
+- Branch: `feat/old-entries-duration`
+- Fixed point: `a50dcf2`
+- Reviewed commit: `becd190`
+- Fix decision: fix all confirmed findings, except the removal of this handoff file and of the
+  README entry of the new test, which the user chose not to make (they conflict with the review
+  record and with the README listing of the new tests)
+- Fix commits: `59f830c`
