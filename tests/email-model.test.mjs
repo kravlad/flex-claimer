@@ -4,6 +4,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
+import {readTemplates} from './helpers/templates.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const context = vm.createContext({});
@@ -21,10 +22,7 @@ const model = (subject, body, values) => emailModels.emailModel({subject, body},
 const text = email => plain(email.text());
 
 // The built-in templates as the build reads them: the subject from the front matter, the body after it, trimmed.
-const builtins = fs.readdirSync(path.join(root, 'templates'), {recursive: true}).filter(file => file.endsWith('.md')).map(file => {
-  const [, front, body] = fs.readFileSync(path.join(root, 'templates', file), 'utf8').replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
-  return {file, subject: front.match(/^subject:(.*)$/m)[1].trim(), body: body.trim()};
-});
+const builtins = readTemplates();
 const fieldSets = [
   {},
   {date: '2026-10-01', start: '09:00', end: '17:30', station: 'DAX5', name: 'Ann', details: 'Late van', minutes: '7'},

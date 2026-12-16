@@ -6,63 +6,66 @@ From the repository root, with Node 22:
 node --test
 ```
 
-This runs the template rendering, field visibility, required field detection,
-and default value syntax/validation tests using the
-vendored Handlebars library, the email generation tests (`template-email.test.mjs`:
-date and time wording, the block and the block start, hidden fields, custom fields, line breaks
-of a value written as spaces in the subject, and the appended station, details and sign-off),
-the built-in template date tests (`template-body-date.test.mjs`: a template that uses the date
-writes it in the first paragraph of the body, with and without a start time), the old
-undelivered-package entries template tests (`template-old-issues.test.mjs`: the required
-`duration` field with its `six weeks` default, the period it names in the subject and in both
-sentences of the body, and no "two months" left), the email model
-tests (`email-model.test.mjs`, loading `src/email-model-format.js` and `src/email-model.js`: a model
-without manual edits reads as the generated email for every built-in template, bound values
-following field changes after manual edits in, at the edge of and across values, conditional
-paragraphs (both branches, edits kept while hidden, edits across their edge, values inside
-them, text typed at the trimmed start or end of the body staying outside the paragraph next
-to it), the added lines, the comma before an empty start, the block, trimming, the subject (a
-value with line breaks read as one line), an edit that changes nothing, every edit of the
-built-in templates reading exactly as typed, serialized models (restored, checked, their text
-mapped, and manual text that hides the whitespace before or after it), plain text models and
-the edit range of an input), the leftover template variable tests
-(`template-variables.test.mjs`), the UI text tests of the build's translation check
-(`ui-strings.test.mjs`: the texts found by parsing the page's HTML and scripts, so comments, strings and character references are handled correctly), and the share link module tests
-(`share-link.test.mjs`: fingerprints, name placeholders (whole words only, also in the text of
-the bound values of manual edits), manual edits with and without their bound values (damaged
-bound values dropped on their own, manual text that hides the whitespace before or after it),
-compressed and uncompressed encoding, versions, damaged and partially valid links
-(a name field is dropped silently), an own template's name and id (the name kept
-trimmed; a damaged name, or an id that is not valid or comes without a name, drops
-the template), how an opened template is applied (a named template
-opens for no issue type), the
-notice texts, and the machine view of a link: what it reads from a link and the
-templates (template choice, field defaults, missing fields, the mismatch warning and
-the removed type note), `complete` and `problems`, and its
-JSON and text formatting), the short link module tests (`short-link.test.mjs`:
-each shortener's request and answer with a fake `fetch` and clock (the URL encoding of the
-long link, the spoo.me expiry from the lifetime, service errors read before the HTTP status,
-HTTP errors, unreadable answers and network errors), the result as a tagged value (`ok: true`
-with the short link, or `ok: false` with every failure), walking the list of shorteners
-(the first success wins, each failure moves on, all fail with every reason), the in-memory
-cache (a repeated or concurrent call for the same link makes one request, a failure is not
-kept, a short link with a lifetime is asked for again once the lifetime has passed on a
-movable clock, a permanent one is kept), the status texts for a given copied text with
-and without translation, and the check of the `shortLinks` section of `config.json` (a
-lifetime must be a positive whole number, `null` is rejected)), the own templates module tests
-(`own-templates.test.mjs`: menu keys and ids, names compared without case, the
-alphabetical order, reading stored own templates and their bases (invalid entries
-and bases are dropped), name checks (the length counts characters as the user sees
-them), saving, replacing (a template replaced from itself keeps its base) and
-overwriting a template, renaming one (over another template of the same name, whose
-dependents then follow the renamed one) and removing one (templates based on a
-removed one lose their base), and following the base: the menu key and the template
-it names, its current text, the base note with its hidden text, and taking the base
-text again), and the template choice module tests
-(`template-choice.test.mjs`: the template text, trimming and comparing it, and what a
-type menu key stands for: the share link's, the own or the built-in template and the
-base a template saved from it gets, none for a share link's own template), without
-installing npm dependencies.
+This runs, without installing npm dependencies:
+
+- the template rendering, field visibility, required field detection, and default value
+  syntax/validation tests using the vendored Handlebars library;
+- the email generation tests (`template-email.test.mjs`: date and time wording, the block and the
+  block start, hidden fields, custom fields, line breaks of a value written as spaces in the
+  subject, and the appended station, details and sign-off);
+- the built-in template date tests (`template-body-date.test.mjs`: a template that uses the date
+  writes it in the first paragraph of the body, with and without a start time);
+- the template source tests (`template-source.test.mjs`: `tests/helpers/templates.mjs` reads a
+  built-in template as the build does: CRLF line endings read as LF, the trimmed subject and body,
+  and an error for text without front matter or without a subject line);
+- the old undelivered-package entries template tests (`template-old-issues.test.mjs`: the required
+  `duration` field with its `six weeks` default, the period it names in the subject and in both
+  sentences of the body, and no "two months" left);
+- the email model tests (`email-model.test.mjs`, loading `src/email-model-format.js` and
+  `src/email-model.js`: a model without manual edits reads as the generated email for every
+  built-in template, bound values following field changes after manual edits in, at the edge of
+  and across values, conditional paragraphs (both branches, edits kept while hidden, edits across
+  their edge, values inside them, text typed at the trimmed start or end of the body staying
+  outside the paragraph next to it), the added lines, the comma before an empty start, the block,
+  trimming, the subject (a value with line breaks read as one line), an edit that changes nothing,
+  every edit of the built-in templates reading exactly as typed, serialized models (restored,
+  checked, their text mapped, and manual text that hides the whitespace before or after it),
+  plain text models and the edit range of an input);
+- the leftover template variable tests (`template-variables.test.mjs`);
+- the UI text tests of the build's translation check (`ui-strings.test.mjs`: the texts found by
+  parsing the page's HTML and scripts, so comments, strings and character references are handled
+  correctly);
+- the share link module tests (`share-link.test.mjs`: fingerprints, name placeholders (whole words
+  only, also in the text of the bound values of manual edits), manual edits with and without their
+  bound values (damaged bound values dropped on their own, manual text that hides the whitespace
+  before or after it), compressed and uncompressed encoding, versions, damaged and partially valid
+  links (a name field is dropped silently), an own template's name and id (the name kept trimmed;
+  a damaged name, or an id that is not valid or comes without a name, drops the template), how an
+  opened template is applied (a named template opens for no issue type), the notice texts, and the
+  machine view of a link: what it reads from a link and the templates (template choice, field
+  defaults, missing fields, the mismatch warning and the removed type note), `complete` and
+  `problems`, and its JSON and text formatting);
+- the short link module tests (`short-link.test.mjs`: each shortener's request and answer with a
+  fake `fetch` and clock (the URL encoding of the long link, the spoo.me expiry from the lifetime,
+  service errors read before the HTTP status, HTTP errors, unreadable answers and network errors),
+  the result as a tagged value (`ok: true` with the short link, or `ok: false` with every
+  failure), walking the list of shorteners (the first success wins, each failure moves on, all
+  fail with every reason), the in-memory cache (a repeated or concurrent call for the same link
+  makes one request, a failure is not kept, a short link with a lifetime is asked for again once
+  the lifetime has passed on a movable clock, a permanent one is kept), the status texts for a
+  given copied text with and without translation, and the check of the `shortLinks` section of
+  `config.json` (a lifetime must be a positive whole number, `null` is rejected));
+- the own templates module tests (`own-templates.test.mjs`: menu keys and ids, names compared
+  without case, the alphabetical order, reading stored own templates and their bases (invalid
+  entries and bases are dropped), name checks (the length counts characters as the user sees
+  them), saving, replacing (a template replaced from itself keeps its base) and overwriting a
+  template, renaming one (over another template of the same name, whose dependents then follow the
+  renamed one) and removing one (templates based on a removed one lose their base), and following
+  the base: the menu key and the template it names, its current text, the base note with its
+  hidden text, and taking the base text again);
+- the template choice module tests (`template-choice.test.mjs`: the template text, trimming and
+  comparing it, and what a type menu key stands for: the share link's, the own or the built-in
+  template and the base a template saved from it gets, none for a share link's own template).
 
 Browser checks use Python 3 and Playwright. Install Playwright in a virtual
 environment (`python -m pip install playwright`) and provide Chromium: the runner
