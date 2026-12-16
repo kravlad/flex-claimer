@@ -12,7 +12,10 @@ vendored Handlebars library, the email generation tests (`template-email.test.mj
 date and time wording, the block and the block start, hidden fields, custom fields, line breaks
 of a value written as spaces in the subject, and the appended station, details and sign-off),
 the built-in template date tests (`template-body-date.test.mjs`: a template that uses the date
-writes it in the first paragraph of the body, with and without a start time), the email model
+writes it in the first paragraph of the body, with and without a start time), the old
+undelivered-package entries template tests (`template-old-issues.test.mjs`: the required
+`duration` field with its `six weeks` default, the period it names in the subject and in both
+sentences of the body, and no "two months" left), the email model
 tests (`email-model.test.mjs`, loading `src/email-model-format.js` and `src/email-model.js`: a model
 without manual edits reads as the generated email for every built-in template, bound values
 following field changes after manual edits in, at the edge of and across values, conditional
