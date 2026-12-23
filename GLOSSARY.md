@@ -57,6 +57,35 @@ follows its field even in an email with manual edits, until a manual edit change
 that part itself.
 _Avoid_: Live part, field text, placeholder
 
+### Translation
+
+**Translation language**:
+The language the driver chose for reading the email and writing the details; the email
+itself is always in English. It is separate from the interface language, and a share
+link never carries it.
+_Avoid_: Target language, locale
+
+**Email translation**:
+A read-only version of an email's subject and email body in the translation language, for
+the driver to check what the email says. It follows the email and never leaves the page
+with it.
+_Avoid_: Translated email, Russian email
+
+**Details translation**:
+The English text that replaces what the driver wrote about the problem in the
+translation language. The driver can bring the original text back.
+_Avoid_: Auto-translation
+
+**On-page translation**:
+An email translation or a details translation made by the driver's browser and shown on
+the page. Not every browser can make one.
+_Avoid_: Built-in translation, AI translation
+
+**Google Translate link**:
+A link that opens an email or the details in Google Translate, outside the page. It
+hands that text to Google without the driver's name.
+_Avoid_: Translate button, external translation
+
 ### Sharing
 
 **Share link**:
