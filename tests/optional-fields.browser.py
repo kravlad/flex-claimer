@@ -8,54 +8,9 @@ from urllib.parse import parse_qs, urlsplit
 from playwright.sync_api import expect
 
 from helpers.browser import URL, STORAGE_KEY, BrowserTestCase, accept_dialog
+from helpers.shorteners import FakeShorteners
 
 FIELDS = ['date', 'start', 'end', 'station', 'name', 'details']
-CORS_HEADERS = {'Access-Control-Allow-Origin': '*'}
-
-
-class FakeShorteners:
-    """Answers the endpoints of the given shorteners on one page as the real services do, and records each request.
-
-    answers maps a host to (HTTP status, JSON body). Every answer allows any origin (Access-Control-Allow-Origin: *), as
-    the real services do. The CORS preflight of spoo.me's JSON POST (an OPTIONS request for its Content-Type header)
-    never reaches a route handler: Playwright answers the preflight of an intercepted cross-origin request itself (and
-    adds the CORS headers to a fulfilled answer that lacks them), so the handler only sees the POST; the explicit
-    header keeps the fake the same as the real service without depending on that. A host in hold is not answered
-    until release() is called, so a test can look at the page while the request is pending. requests holds each
-    answered request: host, method, url and post body."""
-
-    def __init__(self, page, answers, hold=()):
-        self.page, self.answers, self.hold = page, answers, set(hold)
-        self.requests, self.held = [], []
-        for host in answers:
-            page.route(f'https://{host}/**', self.handle)
-
-    def handle(self, route):
-        request = route.request
-        host = urlsplit(request.url).hostname
-        self.requests.append({'host': host, 'method': request.method, 'url': request.url, 'body': request.post_data})
-        if host in self.hold:
-            self.held.append((route, host))
-        else:
-            self.answer(route, host)
-
-    def answer(self, route, host):
-        status, body = self.answers[host]
-        route.fulfill(status=status, headers=CORS_HEADERS, content_type='application/json', body=json.dumps(body))
-
-    def wait_until_held(self):
-        """Waits until a request is held, for about two seconds."""
-        for _ in range(100):
-            if self.held:
-                return
-            self.page.wait_for_timeout(20)
-        raise AssertionError('no request was held')
-
-    def release(self):
-        """Answers every held request."""
-        held, self.held = self.held, []
-        for route, host in held:
-            self.answer(route, host)
 
 
 class OptionalFieldsTests(BrowserTestCase):
@@ -94,21 +49,6 @@ class OptionalFieldsTests(BrowserTestCase):
         page.remove_listener('dialog', accept_dialog)
         page.on('dialog', record)
         return seen
-
-    # Copy menu items that sit under More instead of on the top level of the menu.
-    COPY_MORE_ITEMS = ('copyOneLine', 'copyJson', 'copyAgentLink', 'copyShortAgentLink', 'copyTextLink', 'copyShortTextLink')
-
-    def copy_action(self, action, page=None):
-        """Open the Copy menu, expand More when the given action button (an element id) sits under it, and select it.
-
-        Works on the test's own page unless another page is given."""
-        page = page or self.page
-        toggle = page.locator('#copyMenu > summary')
-        self.assertEqual(toggle.count(), 1)
-        toggle.click()
-        if action in self.COPY_MORE_ITEMS:
-            page.locator('#copyMore').click()
-        page.locator(f'#{action}').click()
 
     def load_with_share(self, share='resolve', platform='Linux x86_64'):
         """Reload the page with a stub navigator.share (None removes it) and the given navigator.platform."""
@@ -157,7 +97,7 @@ class OptionalFieldsTests(BrowserTestCase):
                 self.assertLessEqual(box['y'] + box['height'], self.page.evaluate('innerHeight'))
                 self.page.keyboard.press('ArrowLeft')
 
-    def test_my_templates_is_the_last_menu_entry_and_the_page_opens_on_the_first_built_in_type(self):
+    def test_my_templates_is_the_last_menu_entry_and_the_page_opens_with_no_type_chosen(self):
         page = self.new_page()
         page.goto(URL)
         templates = page.evaluate('FLEX_CLAIMER_DATA.templates')
@@ -166,7 +106,7 @@ class OptionalFieldsTests(BrowserTestCase):
         self.assertEqual(entries.count(), built_in_entries + 1)
         last = entries.nth(built_in_entries)
         self.assertEqual(last.inner_text().replace('›', '').strip(), 'My templates')
-        self.assertEqual(page.locator('#type').input_value(), page.locator('#typeMenuList [data-key]').first.get_attribute('data-key'))
+        self.assertEqual(page.locator('#type').input_value(), '')
         page.locator('#language').select_option('ru')
         self.assertEqual(last.inner_text().replace('›', '').strip(), 'Мои шаблоны')
 
@@ -578,16 +518,16 @@ class OptionalFieldsTests(BrowserTestCase):
     def test_stored_replacements_of_built_in_templates_are_ignored_and_dropped_at_the_next_save(self):
         builtins = self.page.evaluate('FLEX_CLAIMER_DATA.templates')
         kept = {'name': 'Ann Driver', 'language': 'en', 'addresses': {'custom': 'mine@example.com'}}
-        plain = self.new_page(kept)
+        self.page = plain = self.new_page(kept)
         plain.reload()
-        first = plain.locator('#type').input_value()
+        self.choose('accountPause')
         email = (plain.locator('#subject').input_value(), plain.locator('#body').input_value())
-        replacements = {key: {'subject': 'Saved subject', 'body': 'Saved body'} for key in ('custom', first)}
-        page = self.new_page({'templates': replacements, **kept})
+        replacements = {key: {'subject': 'Saved subject', 'body': 'Saved body'} for key in ('custom', 'accountPause')}
+        self.page = page = self.new_page({'templates': replacements, **kept})
         page.reload()
-        self.assertEqual(page.locator('#type').input_value(), first)
+        self.choose('accountPause')
         self.assertEqual((page.locator('#templateSubject').input_value(), page.locator('#templateBody').input_value()),
-                         (builtins[first]['subject'], builtins[first]['body']))
+                         (builtins['accountPause']['subject'], builtins['accountPause']['body']))
         self.assertEqual((page.locator('#subject').input_value(), page.locator('#body').input_value()), email)
         page.locator('#typeButton').click()
         page.locator('[data-key="custom"]').focus()
@@ -1281,20 +1221,18 @@ class OptionalFieldsTests(BrowserTestCase):
         self.assertEqual(dialogs, [('confirm', 'Delete the own template “Base”?\nIt is the base template of: Alpha $&, zeta. They keep their text but lose the link to it.'),
                                    ('confirm', 'Удалить свой шаблон «Base»?\nОн базовый для: Alpha $&, zeta. Они сохранят свой текст, но потеряют связь с ним.')])
 
-    def test_deleting_an_unbased_own_template_removes_it_from_storage_and_the_menu_selects_the_first_issue_type_and_survives_a_reload(self):
+    def test_deleting_an_unbased_own_template_removes_it_from_storage_and_leaves_no_type_chosen_and_survives_a_reload(self):
         kept = self.own_template(2, 'Kept')
         self.seed_own_templates(self.own_template(1, 'Late arrival'), kept)
         self.open_link(self.page, URL)
-        first = self.page.locator('#type').input_value()
-        self.assertNotEqual(first, 'custom')
         self.choose(f'own:{1:016x}')
         self.open_editor()
         self.answer_dialogs('')
         self.page.locator('#deleteOwnTemplate').click()
         self.assertEqual(self.stored_own_templates(), [kept])
         self.assertEqual(self.own_menu_names(), ['Kept'])
-        self.assertEqual(self.page.locator('#type').input_value(), first)
-        self.assertEqual(self.page.locator('#typeButtonText').inner_text(), self.page.evaluate('key => FLEX_CLAIMER_DATA.templates[key].label', first))
+        self.assertEqual(self.page.locator('#type').input_value(), '')
+        self.assertEqual(self.page.locator('#typeButtonText').inner_text(), 'Choose an issue type')
         self.assertTrue(self.page.locator('#deleteOwnTemplate').is_hidden())
         self.open_link(self.page, URL)
         self.assertEqual(self.own_menu_names(), ['Kept'])
@@ -1338,22 +1276,21 @@ class OptionalFieldsTests(BrowserTestCase):
         self.assertEqual(self.page.locator('#typeButtonText').inner_text(), 'Base')
         self.assertEqual(self.editor_text(), ('Base subject', 'Base body'))
 
-    def test_after_deleting_a_template_whose_base_was_dropped_on_load_the_first_issue_type_is_selected(self):
+    def test_after_deleting_a_template_whose_base_was_dropped_on_load_no_issue_type_is_chosen(self):
         # Loading drops a base that names a removed issue type or a missing own template, and deleting or replacing
         # an own template unlinks or re-points the templates based on it, so a base can only be gone by the time of a
-        # deletion when it was dropped on load: this is the path to the first issue type for a template once based.
+        # deletion when it was dropped on load: this is the path to no chosen issue type for a template once based.
         removed_type = {**self.own_template(1, 'Removed type'), 'base': {'key': 'removedIssueType', 'subject': 'Old subject', 'body': 'Old body'}}
         missing_own = {**self.own_template(2, 'Missing own'), 'base': {'id': f'{9:016x}', 'subject': 'Old subject', 'body': 'Old body'}}
         self.seed_own_templates(removed_type, missing_own)
         self.open_link(self.page, URL)
-        first = self.page.locator('#type').input_value()
         self.open_editor()
         self.answer_dialogs('', '')
         for number in [1, 2]:
             with self.subTest(number=number):
                 self.choose(f'own:{number:016x}')
                 self.page.locator('#deleteOwnTemplate').click()
-                self.assertEqual(self.page.locator('#type').input_value(), first)
+                self.assertEqual(self.page.locator('#type').input_value(), '')
 
     def test_the_templates_based_on_a_deleted_one_keep_their_text_and_lose_the_link_to_it(self):
         base = self.own_template(1, 'Base', 'Base subject', 'Base body')
@@ -1373,16 +1310,16 @@ class OptionalFieldsTests(BrowserTestCase):
         self.choose(f'own:{3:016x}')
         self.assertEqual(self.base_line(), 'Made from: ' + self.page.evaluate('FLEX_CLAIMER_DATA.templates.accountPause.label'))
 
-    def test_after_deleting_a_template_manual_email_edits_are_kept_with_the_update_from_template_notice(self):
+    def test_after_deleting_a_template_manual_email_edits_are_kept_and_the_next_template_offers_the_update(self):
         self.seed_own_templates(self.own_template(1, 'Late arrival'))
         self.choose(f'own:{1:016x}')
         self.page.locator('#body').fill('My manual draft')
-        self.assertFalse(self.page.locator('#pendingNotice').is_visible())
         self.answer_dialogs('')
         self.open_editor()
         self.page.locator('#deleteOwnTemplate').click()
         self.assertEqual(self.page.locator('#body').input_value(), 'My manual draft')
-        self.assertEqual(self.page.locator('#draftBadge').inner_text(), 'Edited by you')
+        self.assertFalse(self.page.locator('#pendingNotice').is_visible())
+        self.choose('custom')
         self.assertTrue(self.page.locator('#pendingNotice').is_visible())
         self.page.locator('#regenerate').click()
         self.assertNotEqual(self.page.locator('#body').input_value(), 'My manual draft')
@@ -1395,7 +1332,7 @@ class OptionalFieldsTests(BrowserTestCase):
         self.open_editor()
         self.page.locator('#deleteOwnTemplate').click()
         self.assertEqual(self.own_menu_names(), [])
-        status = self.page.locator('#templateStatus')
+        status = self.page.locator('#typeStatus')
         self.assertEqual(status.inner_text(), '')
         self.page.locator('#language').select_option('ru')
         self.assertEqual(status.inner_text(), '')
@@ -1409,7 +1346,7 @@ class OptionalFieldsTests(BrowserTestCase):
         self.open_editor()
         self.page.locator('#deleteOwnTemplate').click()
         self.assertEqual(self.own_menu_names(), [])
-        status = self.page.locator('#templateStatus')
+        status = self.page.locator('#typeStatus')
         self.assertEqual(status.inner_text(), 'Template deleted for this page only. Browser storage is unavailable, so it comes back when the page is reopened.')
         self.page.locator('#language').select_option('ru')
         self.assertEqual(status.inner_text(), 'Шаблон удалён только для этой страницы. Браузер не разрешил сохранение, поэтому шаблон вернётся, когда страница откроется снова.')
@@ -2567,9 +2504,8 @@ class OptionalFieldsTests(BrowserTestCase):
     def test_copied_links_keep_only_their_own_view_from_the_page_query(self):
         page = self.new_page()
         self.open_link(page, URL + '?view=xml&ref=mail')
-        page.evaluate('''Object.defineProperty(navigator, 'clipboard', {
-          configurable: true, value: {writeText: async text => {window.testCopied = text;}}
-        });''')
+        page.locator('#body').fill('Draft')
+        self.stub_clipboard(page)
         copied = []
         for action in ['copyShareLink', 'copyAgentLink', 'copyTextLink']:
             page.evaluate('window.testCopied = undefined')
@@ -2735,7 +2671,6 @@ class OptionalFieldsTests(BrowserTestCase):
         self.assertEqual(page.locator('#templateSubject').input_value(), builtin['subject'])
 
     def test_a_damaged_link_applies_its_valid_parts_and_names_what_was_not_restored(self):
-        builtin = self.page.evaluate('FLEX_CLAIMER_DATA.templates.custom')
         link = self.make_link({
             'template': {'key': 'custom', 'subject': 'Broken {{#if station}}', 'body': 'Body'},
             'fields': {'date': '2026-13-45', 'station': 'DAX5'},
@@ -2746,8 +2681,8 @@ class OptionalFieldsTests(BrowserTestCase):
         self.open_link(page, link)
         notice = page.locator('#linkNotice')
         expect(notice).to_have_text('Some parts of this link could not be restored: template, field “date”, generated email')
-        self.assertEqual(page.locator('#type').input_value(), 'custom')
-        self.assertEqual(page.locator('#templateSubject').input_value(), builtin['subject'])
+        self.assertEqual(page.locator('#type').input_value(), '')
+        self.assertFalse(page.locator('#station').is_visible())
         self.assertEqual(page.locator('#station').input_value(), 'DAX5')
         self.assertEqual(page.locator('#date').input_value(), '')
         self.assertFalse(page.locator('#sendSupport').is_checked())
@@ -2806,8 +2741,6 @@ class OptionalFieldsTests(BrowserTestCase):
 
     def test_a_template_of_an_unknown_issue_type_opens_as_custom_and_its_marker_is_not_restored(self):
         page = self.new_page()
-        self.open_link(page, URL)
-        first = page.locator('#type').input_value()
         self.open_link(page, self.make_link({'template': {'key': 'removedType', 'subject': 'Old {{station}}', 'body': 'Old body'}}))
         expect(page.locator('#linkNotice')).to_have_text('The issue type from this link no longer exists. Its template opened as “Other issue”.')
         self.assertEqual(page.locator('#type').input_value(), 'custom')
@@ -2817,7 +2750,7 @@ class OptionalFieldsTests(BrowserTestCase):
 
         self.open_link(page, self.make_link({'template': {'key': 'removedType', 'builtin': '0123abcd'}}))
         expect(page.locator('#linkNotice')).to_have_text('Some parts of this link could not be restored: template')
-        self.assertEqual(page.locator('#type').input_value(), first)
+        self.assertEqual(page.locator('#type').input_value(), '')
 
     def test_without_compression_streams_the_link_is_uncompressed_and_a_compressed_link_cannot_open(self):
         compressed = self.make_link({'fields': {'station': 'DAX5'}})
@@ -2947,17 +2880,13 @@ class OptionalFieldsTests(BrowserTestCase):
         output = json.loads(self.machine_view(self.new_page(), self.agent_link(self.make_link(state))))
         self.assertEqual(output['problems'], [])
 
-    def test_an_agent_link_without_a_template_uses_the_built_in_template_of_the_first_type_over_a_stored_replacement(self):
-        first = self.new_page()
-        first.goto(URL)
-        replacement = {'subject': 'Saved {{date}}', 'body': 'Saved body'}
-        fields = {'date': '2026-10-01'}
-        generated = self.page.evaluate('([template, values]) => FlexTemplating.email(template, values, FLEX_CLAIMER_DATA.config.emailText)',
-                                       [replacement, {**fields, 'name': ''}])
-        link = self.make_link({'fields': fields, 'email': {'to': ['friend@example.com'], **generated}})
-        page = self.new_page({'templates': {first.locator('#type').input_value(): replacement}})
-        output = json.loads(self.machine_view(page, self.agent_link(link)))
-        self.assertIn('The stored email differs from what the current template generates.', output['problems'])
+    def test_an_agent_link_without_a_template_is_compared_with_no_template_and_has_no_missing_fields(self):
+        link = self.make_link({
+            'fields': {'date': '2026-10-01'},
+            'email': {'to': ['friend@example.com'], 'subject': 'Typed by hand', 'body': 'No template generates this'},
+        })
+        output = json.loads(self.machine_view(self.new_page(), self.agent_link(link)))
+        self.assertEqual((output['complete'], output['problems']), (True, []))
 
     def test_an_agent_link_without_a_readable_share_link_shows_an_empty_incomplete_email(self):
         page = self.new_page()
@@ -3037,35 +2966,6 @@ class OptionalFieldsTests(BrowserTestCase):
 
     # The query of the link of each kind: only its own view.
     QUERIES = {'share': '', 'agent': '?view=json', 'text': '?view=text'}
-
-    def stub_clipboard_items(self, refuses_write=False, page=None):
-        """Replaces the clipboard and ClipboardItem of the page (both exist only on secure pages) with ones that behave as
-        the browser's do for text/plain: write() takes ClipboardItems whose value may be a promise, waits for it, accepts
-        only a Blob of type text/plain, rejects when the promise rejects (or at once when refuses_write is set, as a browser
-        that wants a user gesture does) and otherwise keeps the text in window.testCopied. window.testClipboardCalls
-        records each call as {method, active}: active is whether the click's user activation was still on."""
-        (page or self.page).evaluate("""refusesWrite => {
-          window.testClipboardCalls = [];
-          const record = method => window.testClipboardCalls.push({method, active: navigator.userActivation.isActive});
-          window.ClipboardItem = class { constructor(items) { this.items = items; } };
-          Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {
-            writeText: async text => { record('writeText'); window.testCopied = text; },
-            write: async items => {
-              record('write');
-              if (refusesWrite) throw new DOMException('Denied', 'NotAllowedError');
-              const blob = await items[0].items['text/plain'];
-              if (!(blob instanceof Blob) || blob.type !== 'text/plain') throw new TypeError('Not a text/plain Blob');
-              window.testCopied = await blob.text();
-            },
-          }});
-        }""", refuses_write)
-
-    def copied_by(self, action):
-        """Selects a copy menu item that copies a link and returns the text it put on the clipboard."""
-        self.page.evaluate('window.testCopied = undefined')
-        self.copy_action(action)
-        self.page.wait_for_function('window.testCopied !== undefined')
-        return self.page.evaluate('window.testCopied')
 
     def test_each_short_copy_sends_the_long_link_of_its_kind_to_spoo_and_copies_the_short_link_it_returns(self):
         self.stub_clipboard()

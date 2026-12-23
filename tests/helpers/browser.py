@@ -207,3 +207,47 @@ class BrowserTestCase(unittest.TestCase):
         (page or self.page).evaluate('''Object.defineProperty(navigator, 'clipboard', {
           configurable: true, value: {writeText: async text => {window.testCopied = text;}}
         });''')
+
+    def stub_clipboard_items(self, refuses_write=False, page=None):
+        """Replaces the clipboard and ClipboardItem of the page (both exist only on secure pages) with ones that behave as
+        the browser's do for text/plain: write() takes ClipboardItems whose value may be a promise, waits for it, accepts
+        only a Blob of type text/plain, rejects when the promise rejects (or at once when refuses_write is set, as a browser
+        that wants a user gesture does) and otherwise keeps the text in window.testCopied. window.testClipboardCalls
+        records each call as {method, active}: active is whether the click's user activation was still on."""
+        (page or self.page).evaluate("""refusesWrite => {
+          window.testClipboardCalls = [];
+          const record = method => window.testClipboardCalls.push({method, active: navigator.userActivation.isActive});
+          window.ClipboardItem = class { constructor(items) { this.items = items; } };
+          Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {
+            writeText: async text => { record('writeText'); window.testCopied = text; },
+            write: async items => {
+              record('write');
+              if (refusesWrite) throw new DOMException('Denied', 'NotAllowedError');
+              const blob = await items[0].items['text/plain'];
+              if (!(blob instanceof Blob) || blob.type !== 'text/plain') throw new TypeError('Not a text/plain Blob');
+              window.testCopied = await blob.text();
+            },
+          }});
+        }""", refuses_write)
+
+    # Copy menu items that sit under More instead of on the top level of the menu.
+    COPY_MORE_ITEMS = ('copyOneLine', 'copyJson', 'copyAgentLink', 'copyShortAgentLink', 'copyTextLink', 'copyShortTextLink')
+
+    def copy_action(self, action, page=None):
+        """Open the Copy menu, expand More when the given action button (an element id) sits under it, and select it.
+
+        Works on the test's own page unless another page is given."""
+        page = page or self.page
+        toggle = page.locator('#copyMenu > summary')
+        self.assertEqual(toggle.count(), 1)
+        toggle.click()
+        if action in self.COPY_MORE_ITEMS:
+            page.locator('#copyMore').click()
+        page.locator(f'#{action}').click()
+
+    def copied_by(self, action):
+        """Selects a copy menu item that copies a link and returns the text it put on the clipboard."""
+        self.page.evaluate('window.testCopied = undefined')
+        self.copy_action(action)
+        self.page.wait_for_function('window.testCopied !== undefined')
+        return self.page.evaluate('window.testCopied')

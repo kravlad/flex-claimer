@@ -32,8 +32,13 @@ template, or none for an own template started blank. The own template keeps the
 link to its base until the base is gone; its text stays its own either way.
 _Avoid_: Parent template, source template
 
+**Empty start**:
+The page with no template chosen and an empty email: how it opens without a share
+link, and what clearing returns it to.
+_Avoid_: Blank page, default state, reset state
+
 **Email**:
-The message prepared for one issue: recipients, subject and email body, built from a template and editable before it leaves the app.
+The message prepared for one issue: recipients, subject and email body, built from a template or written without one, and editable before it leaves the app.
 _Avoid_: Complaint, letter, template text
 
 **Email body**:
@@ -55,8 +60,8 @@ _Avoid_: Live part, field text, placeholder
 ### Sharing
 
 **Share link**:
-A link that reopens the page with the sender's template (and its name, for an own
-template), the fields they touched,
+A link that reopens the page with the sender's template, if they chose one (and its
+name, for an own template), the fields they touched,
 their manual edits and recipients, and carries the generated email itself. It never
 carries the sender's name or interface language.
 _Avoid_: template link

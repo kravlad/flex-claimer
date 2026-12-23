@@ -36,8 +36,10 @@
   // built-in type's shipped text under its key, also when a share link changed it. name is the name of the own
   // template, or of linkOwn for FlexOwnTemplates.linkKey, and undefined for a built-in template. shared is true only
   // for linkKey with linkOwn set: the share link's own template, which carries no base. For linkKey, template is
-  // linkOwn's text, and own, builtin and base are undefined.
+  // linkOwn's text, and own, builtin and base are undefined. The key '' means that no template is chosen: everything
+  // but shared (false) is undefined.
   function resolve(key, {linkTemplates, linkOwn, ownTemplates, builtins}) {
+    if (key === '') return {shared: false};
     if (key === root.FlexOwnTemplates.linkKey) {
       return {template: {subject: linkOwn.template.subject, body: linkOwn.template.body}, name: linkOwn.name, shared: true};
     }

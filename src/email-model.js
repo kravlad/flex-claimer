@@ -220,7 +220,7 @@
   }
 
   // Applies a manual edit to the state: the shown text of `part` ('subject' or 'body') from range.start to range.end
-  // becomes range.text. The range is {start, end, text} (see FlexEmailModel.editRange); it is not changed.
+  // becomes range.text. The range is {start, end, text} (see FlexEditRange.editRange); it is not changed.
   function applyEdit(state, part, range, context) {
     const {start, end, text} = range;
     let out = partLayout(state, part, context);
@@ -287,7 +287,7 @@
         data = emailData(used, newValues, emailText);
       },
       // Applies a manual edit: the shown text of part ('subject' or 'body') from range.start to range.end becomes
-      // range.text (range: {start, end, text}, as FlexEmailModel.editRange returns it). An edit that changes nothing
+      // range.text (range: {start, end, text}, as FlexEditRange.editRange returns it). An edit that changes nothing
       // (an empty range with nothing inserted) is no manual edit and leaves the model as is.
       edit(part, range) {
         if (range.start === range.end && range.text === '') return;
@@ -318,27 +318,10 @@
     return modelOf({used: [], subject: [{type: 'text', text: subject, manual: true}], main: [{type: 'text', text: body, manual: true}], tail: [], edited: true}, {}, {});
   }
 
-  // The manual edit that turned the text `before` into `after`, as {start, end, text}: the range from start to end of
-  // `before` became `text`. It comes from the selection the driver changed ({start, end} of the text before the input)
-  // and the input type of the edit event: a deletion with a collapsed selection removes the characters before it
-  // (input types ending in "Backward") or after it ("Forward"), any other input replaces the selection. When that does
-  // not explain the change (an undo, a spelling replacement, no selection), the texts are compared: the range lies
-  // between their common start and their common end.
-  function editRange(before, after, selection, inputType = '') {
-    const {start, end} = selection ?? {};
-    if (Number.isInteger(start) && Number.isInteger(end) && 0 <= start && start <= end && end <= before.length) {
-      const removed = before.length - after.length;
-      let from = start, to = end;
-      if (start === end && /^delete.*Backward$/.test(inputType)) from = end - removed;
-      else if (start === end && /^delete.*Forward$/.test(inputType)) to = start + removed;
-      const text = after.slice(from, after.length - (before.length - to));
-      if (from >= 0 && from <= to && to <= before.length && before.slice(0, from) + text + before.slice(to) === after) return {start: from, end: to, text};
-    }
-    let common = 0;
-    while (common < before.length && common < after.length && before[common] === after[common]) common++;
-    let suffix = 0;
-    while (suffix < before.length - common && suffix < after.length - common && before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) suffix++;
-    return {start: common, end: before.length - suffix, text: after.slice(common, after.length - suffix)};
+  // The email model of an email without a template that nobody has written yet: it is empty, the app adds no lines to
+  // it, and it counts as edited only after a manual edit.
+  function emptyModel() {
+    return modelOf({used: [], subject: [], main: [], tail: [], edited: false}, {}, {});
   }
 
   // The email model of a template for raw field values by key (see emailData), without manual edits: its text is
@@ -354,5 +337,5 @@
     return modelOf(state, values, emailText);
   }
 
-  root.FlexEmailModel = {emailModel, restoreModel, textModel, editRange};
+  root.FlexEmailModel = {emailModel, restoreModel, textModel, emptyModel};
 })(window);

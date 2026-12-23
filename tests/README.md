@@ -30,7 +30,10 @@ This runs, without installing npm dependencies:
   trimming, the subject (a value with line breaks read as one line), an edit that changes nothing,
   every edit of the built-in templates reading exactly as typed, serialized models (restored,
   checked, their text mapped, and manual text that hides the whitespace before or after it),
-  plain text models and the edit range of an input);
+  plain text models and the empty model of an email without a template);
+- the edit range module tests (`edit-range.test.mjs`, loading `src/edit-range.js`: the edit range of
+  an input from the selection the driver changed, and from comparing the texts when the selection
+  does not explain the change);
 - the leftover template variable tests (`template-variables.test.mjs`);
 - the UI text tests of the build's translation check (`ui-strings.test.mjs`: the texts found by
   parsing the page's HTML and scripts, so comments, strings and character references are handled
@@ -43,8 +46,8 @@ This runs, without installing npm dependencies:
   a damaged name, or an id that is not valid or comes without a name, drops the template), how an
   opened template is applied (a named template opens for no issue type), the notice texts, and the
   machine view of a link: what it reads from a link and the templates (template choice, field
-  defaults, missing fields, the mismatch warning and the removed type note), `complete` and
-  `problems`, and its JSON and text formatting);
+  defaults, missing fields, the mismatch warning and the removed type note; for a link without a
+  template or with a damaged one no missing fields and no mismatch), `complete` and `problems`, and its JSON and text formatting);
 - the short link module tests (`short-link.test.mjs`: each shortener's request and answer with a
   fake `fetch` and clock (the URL encoding of the long link, the spoo.me expiry from the lifetime,
   service errors read before the HTTP status, HTTP errors, unreadable answers and network errors),
@@ -77,9 +80,12 @@ This runs, without installing npm dependencies:
   set against the stored ones, the suggested names, the name checks, and the added, replaced and
   skipped templates; `template-set-import-bases.test.mjs`: what the bases of imported templates
   point to afterwards);
+- the link templates module tests (`link-templates.test.mjs`: the templates opened from a share link: a new object
+  holds nothing, and clearing drops the texts and the sender's own template, keeping the same object of texts);
 - the template choice module tests (`template-choice.test.mjs`: the template text, trimming and
   comparing it, telling edited text from the stored one, and what a type menu key stands for: the share link's, the own or the built-in
-  template and the base a template saved from it gets, none for a share link's own template).
+  template and the base a template saved from it gets, none for a share link's own template, and
+  nothing at all for the empty key of no chosen template).
 
 Browser checks use Python 3 and Playwright. Install Playwright in a virtual
 environment (`python -m pip install playwright`) and provide Chromium: the runner
@@ -94,10 +100,37 @@ for file in tests/*.browser.py; do python3 "$file" || break; done
 ```
 
 Each file also runs on its own (`python3 tests/optional-fields.browser.py`). They share the page setup and
-the actions in `tests/helpers/browser.py`, `export_dialog.py` and `import_dialog.py`.
+the actions in `tests/helpers/browser.py` (also the fake clipboards and the copy menu), `empty_start.py`,
+`export_dialog.py`, `import_dialog.py` and `shorteners.py` (the fake link shorteners).
 
 The browser suite loads the built HTML through a local Playwright route; it needs
 no server or external network access. Each test gets fresh browser storage.
+
+The empty start (the page with no template chosen) has its own files, which share
+`tests/helpers/empty_start.py` (opening a fresh browser, reading the email, the shown fields and the
+draft in the address, and the check that no template is chosen):
+
+- `empty-start.browser.py`: the page without a draft (also with a saved name and own templates), the
+  address without a draft while there is nothing in it, the type button in both languages, choosing a
+  template and a reload, "Blank" as the preselected base of "New template…", an email written without
+  a template (empty, created, copied, as a share link, then with a template chosen, emptied again),
+  and the deletion of an own template with and without a base template, also when storage refuses it;
+- `empty-start-links.browser.py`: links without a template or with a damaged one (the edits open as
+  text, also with bound values; empty edits; recipients; fields that show once a template is chosen)
+  and an unreadable link, which stays in the address until the first edit;
+- `clear.browser.py`: the "Clear" button: when it shows, also for an opened link, what it resets
+  (compared with the page opened without a draft, also after a reload), the templates and the notice
+  of a link gone for good, what stays in the browser's storage, template defaults filling the fields
+  again, when it asks first and when it does not, a declined question, and Russian on a narrow screen.
+
+The copy menu items that copy a link have their own file:
+
+- `link-copying.browser.py`: without a draft each long and short link item copies nothing, asks no
+  shortener and says that there is nothing to share yet (also in Russian, following a language switch),
+  and an unreadable link stays in the address until the first edit; "Clear" drops a copy that still waits
+  for its link, for a shortener or for the clipboard (nothing is copied after it, and there is no status
+  and no dialog), a copy made after "Clear" works, and a second copy without "Clear" does not drop the
+  first one.
 
 The template sets have their own files:
 
@@ -114,7 +147,7 @@ The template sets have their own files:
 - `template-set-round-trip.browser.py`: a downloaded set imported into an empty browser, twice.
 
 `optional-fields.browser.py` holds the rest. It
-checks default templates, the "My templates" group and its order, "New template…" and its dialog (the base choices and their preselection, creating from a built-in, an own or a blank base, the name rules, Cancel and Escape), the "Made from" line, "Use base template text", the base note and Hide, bases gone on load, renaming and deleting own templates (the confirmation, the templates that lose their base, the selection afterwards and manual email edits kept), live template editing (manual email edits kept, invalid text keeping the last valid email and disabling the save buttons), Discard edits, Save as a separate template and Save, the name rules and the replace question (naming the templates based on the replaced one, which then follow the new text), own templates across reloads and without browser storage, stored per-type replacements ignored and dropped, the machine view without a template using the first type's built-in template, conditions and
+checks default templates, the "My templates" group and its order, "New template…" and its dialog (the base choices and their preselection, creating from a built-in, an own or a blank base, the name rules, Cancel and Escape), the "Made from" line, "Use base template text", the base note and Hide, bases gone on load, renaming and deleting own templates (the confirmation, the templates that lose their base, the selection afterwards and manual email edits kept), live template editing (manual email edits kept, invalid text keeping the last valid email and disabling the save buttons), Discard edits, Save as a separate template and Save, the name rules and the replace question (naming the templates based on the replaced one, which then follow the new text), own templates across reloads and without browser storage, stored per-type replacements ignored and dropped, the machine view of a link without a template (no required fields checked, the email compared with no template), conditions and
 comments, required field validation, custom text fields, defaults and manual
 input priority (including cleared fields), bound values of an edited email following field
 changes (a retyped value unbound, a conditional paragraph coming back with its manual edits,

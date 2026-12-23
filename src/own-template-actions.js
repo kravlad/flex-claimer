@@ -5,13 +5,15 @@
 //   preferences          the page's preferences object; its ownTemplates is read here and set only by
 //                        setOwnTemplates, the one write of the list
 //   savePreferences()    stores the preferences; returns whether storage took the write
-//   linkTemplates        the page's share link templates by type menu key; setOwnTemplates drops the stale ones
-//   dropLinkOwn()        clears the share link's own template once it is saved as an own template
-//   workingTemplate()    the editor's working copy ({subject, body}), which the save buttons store
+//   linkTemplates        the page's share link templates (see link-templates.js): setOwnTemplates drops the stale
+//                        texts, and the link's own template is dropped once it is saved as an own template
+//   editorText()         the subject and body as they are now in the template editor
+//   workingTemplate()    the editor's working copy ({subject, body}), which the save buttons store; undefined while no
+//                        template is chosen
 //   templateChoice()     what the type menu's selected key stands for (see FlexTemplateChoice.resolve)
 //   builtins             the built-in templates by key: the base texts of own templates
 //   nameMaxLength        the longest own template name (config.json ownTemplates.nameMaxLength)
-//   typeMenu             the type menu (see FlexTypeMenu.create): its firstKey, and sync after selecting a key
+//   typeMenu             the type menu (see FlexTypeMenu.create): its sync, called after selecting a key
 //   typeTree             the type menu's tree, for the New template dialog's built-in base choices
 //   t(text)              translates a UI text to the current language
 //   format(text, values) fills the {key} placeholders of a translated text
@@ -31,7 +33,7 @@
   // Wires the own template actions on the page's elements with the page's state and functions in deps (see the
   // header comment) and returns {menuActions}: type menu action key → function. Call it once, after the editor's elements exist.
   function create(deps) {
-    const {preferences, savePreferences, linkTemplates, dropLinkOwn, workingTemplate, templateChoice, builtins, nameMaxLength,
+    const {preferences, savePreferences, linkTemplates, editorText, workingTemplate, templateChoice, builtins, nameMaxLength,
       typeMenu, typeTree, t, format, setUiText, setPlainText, showOwnTemplates, loadEditor, parametersChanged, showBase} = deps;
     const $ = id => document.getElementById(id);
 
@@ -42,9 +44,10 @@
     }
 
     // Tells when a deleted own template is gone only from this page's list because storage refused the write (stored
-    // is false): it comes back when the page is reopened. A stored deletion shows no status.
+    // is false): it comes back when the page is reopened. The status shows in the editor, or under the issue type while
+    // no template is chosen, as the editor is hidden then. A stored deletion shows no status.
     function showTemplateDeleted(stored) {
-      if (!stored) setUiText('templateStatus', 'Template deleted for this page only. Browser storage is unavailable, so it comes back when the page is reopened.');
+      if (!stored) setUiText(workingTemplate() ? 'templateStatus' : 'typeStatus', 'Template deleted for this page only. Browser storage is unavailable, so it comes back when the page is reopened.');
     }
 
     // The line a confirm question gets about the own templates based on the template it asks about: a new line and
@@ -78,7 +81,7 @@
     }
 
     // The one write of preferences.ownTemplates: sets it to list. A share link's edit of a stored own template (a
-    // linkTemplates entry under its menu key, see applyShareLink in app.js) lasts only while that template's stored
+    // linkTemplates.texts entry under its menu key, see applyShareLink in link-opening.js) lasts only while that template's stored
     // text is as it was when the link opened it, or it is stored; so each such entry is dropped when its template is
     // gone from list or its subject or body differ from the template in the old list, and the next loadEditor reads
     // the stored text. A change that leaves the text alone (rename, hiding the base note) keeps the entry.
@@ -87,7 +90,7 @@
       preferences.ownTemplates = list;
       for (const was of old) {
         const key = root.FlexOwnTemplates.menuKey(was.id), now = list.find(own => own.id === was.id);
-        if (!now || now.subject !== was.subject || now.body !== was.body) delete linkTemplates[key];
+        if (!now || now.subject !== was.subject || now.body !== was.body) delete linkTemplates.texts[key];
       }
     }
 
@@ -118,7 +121,7 @@
       if (input === null) return;
       const checked = checkedTemplateName(input, 'templateStatus');
       if (!checked) return;
-      if (choice.shared) dropLinkOwn();
+      if (choice.shared) linkTemplates.own = undefined;
       storeOwnTemplate({name: checked.name, ...root.FlexTemplateChoice.trimmed(workingTemplate()), base: choice.base}, checked.clash);
     });
 
@@ -160,9 +163,9 @@
       setOwnTemplates(root.FlexOwnTemplates.remove(preferences.ownTemplates, own.id));
       const stored = savePreferences();
       showOwnTemplates();
-      // The deleted template's base is selected while it still exists, otherwise the first issue type.
+      // The deleted template's base is selected while it still exists, otherwise no template.
       const baseMenuKey = own.base && root.FlexOwnTemplates.baseMenuKey(own.base);
-      $('type').value = root.FlexOwnTemplates.baseText(own, preferences.ownTemplates, builtins) ? baseMenuKey : typeMenu.firstKey;
+      $('type').value = root.FlexOwnTemplates.baseText(own, preferences.ownTemplates, builtins) ? baseMenuKey : '';
       typeMenu.sync();
       loadEditor();
       parametersChanged();
@@ -211,8 +214,8 @@
 
     // Opens the New template dialog ("New template…" in the type menu) with an empty name, no status and the base
     // choices built for the current language and own templates, the current template (the menu's selected key)
-    // preselected; a share link's own template is no base choice (it is not stored and carries no base), so Blank is
-    // preselected for it.
+    // preselected; Blank is preselected while no template is chosen (its key '' is the value of Blank) and for a share
+    // link's own template, which is no base choice (it is not stored and carries no base).
     function openNewTemplate() {
       $('newTemplateName').value = '';
       setUiText('newTemplateStatus', '');
@@ -240,10 +243,10 @@
     });
 
     // Whether the page holds unsaved edits of the stored own template: the editor's text while the template is
-    // selected (also a text that fails the check), else the text a share link opened for it (linkTemplates).
+    // selected (also a text that fails the check), else the text a share link opened for it (linkTemplates.texts).
     function hasUnsavedEdits(own) {
       const key = root.FlexOwnTemplates.menuKey(own.id);
-      const text = key === $('type').value ? {subject: $('templateSubject').value, body: $('templateBody').value} : linkTemplates[key];
+      const text = key === $('type').value ? editorText() : linkTemplates.texts[key];
       return Boolean(text) && root.FlexTemplateChoice.edited(text, own);
     }
 
