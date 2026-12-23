@@ -18,7 +18,9 @@ DAMAGED = {
 
 
 class EmptyStartLinkTests(EmptyStartTestCase):
+    """Share links after which no template is chosen."""
     def test_a_link_without_a_usable_template_opens_its_edits_as_text_with_no_template(self):
+        """The reader's name fills {{name}}; only a damaged template is reported as not restored."""
         edits = {'subject': 'By hand', 'body': 'Hello from {{name}}'}
         for case, template in {'no template': None, **DAMAGED}.items():
             with self.subTest(case):
@@ -33,6 +35,7 @@ class EmptyStartLinkTests(EmptyStartTestCase):
                     self.assertFalse(notice.is_visible())
 
     def test_a_link_with_bound_values_and_a_damaged_template_opens_its_edits_as_text(self):
+        """The bound values are dropped, so the text no longer follows its fields."""
         self.page.locator('#templateSubject').fill('Station {{station}}')
         self.page.locator('#templateBody').fill('Body at {{station}}')
         self.page.locator('#station').fill('DAX5')
@@ -53,6 +56,7 @@ class EmptyStartLinkTests(EmptyStartTestCase):
         self.assertTrue(self.page.locator('#pendingNotice').is_visible())
 
     def test_empty_edits_of_a_link_without_a_template_leave_the_email_not_written(self):
+        """No badge shows, and a template chosen next fills the email without a notice."""
         self.open_fresh(address=self.make_link({'template': DAMAGED['removed type'], 'edits': {'subject': '', 'body': ''}}))
         expect(self.page.locator('#linkNotice')).to_be_visible()
         self.assert_no_template()
@@ -62,6 +66,7 @@ class EmptyStartLinkTests(EmptyStartTestCase):
         self.assertNotEqual(self.email()[1], '')
 
     def test_a_link_without_a_usable_template_keeps_its_recipients_and_shows_its_fields_with_a_template(self):
+        """The link's field values stay in the address and fill the fields a later template shows."""
         fields = {'date': '2026-10-01', 'weekday': 'Friday'}
         recipients = {'support': False, 'jeff': True, 'custom': True, 'address': 'friend@example.com'}
         for case, template in {'no template': None, 'damaged': DAMAGED['text of a known type']}.items():
@@ -80,6 +85,7 @@ class EmptyStartLinkTests(EmptyStartTestCase):
                 self.assertIn('Friday', self.email()[1])
 
     def test_an_unreadable_link_opens_the_empty_start_and_stays_in_the_address_until_the_first_edit(self):
+        """A notice shows, and the first edit writes a draft without a template over the unreadable link."""
         self.open_fresh(address=URL + '#v1.broken')
         expect(self.page.locator('#linkNotice')).to_be_visible()
         self.page.wait_for_timeout(300)

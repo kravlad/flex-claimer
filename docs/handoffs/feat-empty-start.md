@@ -30,8 +30,8 @@
 
 ## Problems found and decisions
 
-- Entered fields: a field counts when it was edited here or set by a link and is not empty. The name
-  counts only when typed on this page. So "Clear" does not ask after a driver only emptied a default.
+- Entered fields: a field counts when it was edited here or set by a link and is not empty. So "Clear"
+  does not ask after a driver only emptied a default. The name never counts (since the review).
 - "Clear" also asks when a link's changed template, or the sender's own template, is on the page but
   another type is selected, because the reset drops them.
 - An own template edited in the editor and not saved counts as an edited template text.
@@ -44,21 +44,21 @@
 
 ## Deviations from the spec
 
-- None in behavior. The three moves out of `src/app.js` are not in the spec; the user approved each.
+- The three moves out of `src/app.js` are not in the spec; the user approved each.
+- "Clear" does not ask after only the name was typed, although the spec counts every entered field: the
+  name stays, so nothing is lost. Approved by the user in the review.
+- Not in the spec, approved in the review: without a draft the six link items of the copy menu copy
+  nothing and say that there is nothing to share yet, and "Clear" drops a link copy in progress.
 
 ## Risks for the reviewer
 
 - `src/block-fields.js`, `src/recipients.js` and `src/link-opening.js` hold moved code: compare them with
   `src/app.js` at the fixed point.
-- On the empty start "Copy share link" copies the bare address of the page, and "Copy JSON link" and
-  "Copy text link" an address without a draft; the status still says that the link holds the entered
-  data. The spec does not mention this case. Found by reading the code, not tested.
-- A short link that is still being made when "Clear" is selected can show its status on the cleared
-  page. Found by reading the code, not tested.
+- "Clear" cannot take back what a link copy has already handed to the clipboard or to a link shortener.
 - After an email written by hand, choosing a template blocks sending until "Update from template", as
   the template change notice always did.
 - An empty hint box shows under the type menu for own templates. By the code it did so before this work.
-- `src/app.js` (485 lines), `src/share-link.js` (372) and `src/email-model.js` (364) are over the
+- `src/app.js` (426 lines), `src/share-link.js` (372) and `src/email-model.js` (341) are over the
   300-line target; `tests/optional-fields.browser.py` and `tests/share-link.test.mjs` are over 500 and
   did not grow.
 

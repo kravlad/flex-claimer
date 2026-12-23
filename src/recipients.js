@@ -21,6 +21,7 @@
   // Wires the recipient rows with deps (see the header comment) and returns {reset, show, state, changed,
   // addresses, validated, addressToSave}. Call it once, after the form's elements exist; the rows are filled by reset().
   function create({config, savedAddress, savePreferences, setUiText}) {
+    // The element with the id.
     const $ = id => document.getElementById(id);
     // True while the custom address input holds an address opened from a share link: it is for this page only,
     // so saving keeps the previously saved address until the recipient edits the input.

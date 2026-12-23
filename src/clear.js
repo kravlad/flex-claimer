@@ -5,14 +5,14 @@
 //   hasDraft()                    whether the page differs from the empty start
 //   emailEdited()                 whether the email has manual edits
 //   templateChoice(key)           what a type menu key stands for (see FlexTemplateChoice.resolve)
-//   linkTemplates                 the templates opened from a share link, by type menu key; Clear drops them all
-//   hasLinkOwn()                  whether the page has the sender's own template of a share link, which is not
-//                                 stored in this browser
-//   dropLinkOwn()                 drops the sender's own template of a share link
+//   linkTemplates                 the templates opened from a share link (see link-templates.js); Clear drops them
+//                                 all; the sender's own template among them is not stored in this browser
+//   editorText()                  the subject and body as they are now in the template editor
 //   showOwnTemplates()            fills the "My templates" group of the type menu and marks the selected item
 //   blockFields                   the fields of the form (see block-fields.js)
 //   recipientGroup                the "To" rows of the form (see recipients.js)
 //   clearLinkNotice()             drops what the page tells about an opened share link
+//   cancelCopies()                drops the link copies in progress (see link-copying.js)
 //   loadEditor()                  loads the selected template into the editor and lays the fields out
 //   render()                      builds a new email, drops the messages and writes the draft to the address
 // t is called under this name, so the UI text check (scripts/ui-strings.mjs) finds its literal.
@@ -21,8 +21,9 @@
   'use strict';
 
   // Wires the button with deps (see the header comment) and returns {update}. Call it once, after the button exists.
-  function create({t, hasDraft, emailEdited, templateChoice, linkTemplates, hasLinkOwn, dropLinkOwn, showOwnTemplates,
-    blockFields, recipientGroup, clearLinkNotice, loadEditor, render}) {
+  function create({t, hasDraft, emailEdited, templateChoice, linkTemplates, editorText, showOwnTemplates,
+    blockFields, recipientGroup, clearLinkNotice, cancelCopies, loadEditor, render}) {
+    // The element with the id.
     const $ = id => document.getElementById(id);
 
     // Shows the button while there is something to clear; the page calls it after every change of the draft.
@@ -40,9 +41,8 @@
     // editor's text of the selected template (also a text that fails the check), a template text a share link changed,
     // of any type, or the sender's own template of the link. A chosen template or recipients alone are no loss.
     function losesWork() {
-      const editorText = {subject: $('templateSubject').value, body: $('templateBody').value};
-      return blockFields.entered() || emailEdited() || hasLinkOwn() || changed($('type').value, editorText)
-        || Object.entries(linkTemplates).some(([key, text]) => changed(key, text));
+      return blockFields.entered() || emailEdited() || Boolean(linkTemplates.own) || changed($('type').value, editorText())
+        || Object.entries(linkTemplates.texts).some(([key, text]) => changed(key, text));
     }
 
     // The click on the button: resets the page, after a question when that destroys something; a declined question
@@ -56,9 +56,9 @@
     // as it builds the email from everything reset before it and removes the draft from the address; it also hides the
     // button (through update), so the focus moves to the issue type.
     function reset() {
+      cancelCopies();
       $('type').value = '';
-      dropLinkOwn();
-      for (const key of Object.keys(linkTemplates)) delete linkTemplates[key];
+      linkTemplates.clear();
       showOwnTemplates();
       blockFields.reset();
       recipientGroup.reset();

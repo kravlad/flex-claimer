@@ -47,11 +47,14 @@ class ClearTestCase(EmptyStartTestCase):
 
 
 class ClearButtonTests(ClearTestCase):
+    """When "Clear" shows."""
     def test_the_button_shows_only_while_there_is_something_to_clear(self):
+        """A chosen template, text or a recipient each shows "Clear", and taking it back hides it."""
         self.open_fresh({'name': 'Ann Driver', 'ownTemplates': [self.own_template(1, 'Mine')]})
         self.assertFalse(self.button().is_visible())
 
         def delete_template():
+            """Takes back the choice of the own template by deleting it, as it has no base template."""
             self.open_editor()
             self.page.locator('#deleteOwnTemplate').click()
         reasons = {
@@ -68,6 +71,7 @@ class ClearButtonTests(ClearTestCase):
                 self.assertFalse(self.button().is_visible())
 
     def test_the_button_follows_an_opened_link(self):
+        """A link with a template, field, edit or recipient shows the button; an empty or unreadable one does not."""
         recipients = {'support': True, 'jeff': True, 'custom': False, 'address': ''}
         reasons = {
             'template': {'template': {'key': 'custom', 'builtin': '01234567'}},
@@ -87,7 +91,9 @@ class ClearButtonTests(ClearTestCase):
 
 
 class ClearResetTests(ClearTestCase):
+    """What "Clear" resets and what it keeps."""
     def test_clear_returns_the_page_to_the_empty_start_and_a_reload_keeps_it(self):
+        """The page equals its first state, with focus on the type button and no new history entry."""
         self.open_fresh({'name': 'Ann Driver', 'addresses': {'custom': 'mine@example.com'}, 'ownTemplates': [self.own_template(1, 'Mine')]})
         empty = self.page_state()
         self.fill_everything()
@@ -106,6 +112,7 @@ class ClearResetTests(ClearTestCase):
         self.assertEqual(self.page_state(), empty)
 
     def test_the_templates_of_a_link_are_gone_after_clear(self):
+        """Neither a sender's own template nor a link's changed text of a built-in template outlives "Clear"."""
         self.open_fresh(address=self.named_link('Theirs'))
         expect(self.page.locator('#typeButtonText')).to_have_text('Theirs')
         self.button().click()
@@ -117,6 +124,7 @@ class ClearResetTests(ClearTestCase):
         self.assertEqual(self.editor_text()[0], self.page.evaluate('FLEX_CLAIMER_DATA.templates.custom.subject'))
 
     def test_the_notice_of_a_link_does_not_come_back_on_a_language_switch(self):
+        """The link notice and the error stay gone when the page is translated again."""
         self.open_fresh()
         self.fill_everything()
         self.button().click()
@@ -125,6 +133,7 @@ class ClearResetTests(ClearTestCase):
         self.assertEqual(self.page.locator('#error').inner_text(), '')
 
     def test_clear_keeps_what_the_browser_stores_and_fills_the_saved_name(self):
+        """Storage and own templates stay as they were, and the next template gets the saved name."""
         self.open_fresh({'name': 'Ann Driver', 'language': 'ru', 'addresses': {'custom': 'mine@example.com'},
                          'ownTemplates': [self.own_template(1, 'Mine')]})
         self.fill_everything()
@@ -138,6 +147,7 @@ class ClearResetTests(ClearTestCase):
         self.assertIn('Ann Driver', self.email()[1])
 
     def test_the_defaults_of_a_template_fill_the_fields_entered_before_clear(self):
+        """A field changed before "Clear" takes the template's default when it is chosen again."""
         self.open_fresh()
         self.choose('oldIssues')
         duration = self.page.locator('#customFieldInput-duration')
@@ -151,44 +161,48 @@ QUESTION = ('confirm', 'Clear the fields and the email? Your details and edits w
 
 
 class ClearQuestionTests(ClearTestCase):
+    """When "Clear" asks before it drops something."""
     def test_clear_asks_when_something_entered_or_changed_would_be_lost(self):
+        """A dismissed question leaves the page as it was, and an accepted one returns it to the empty start."""
         changed_text = {'subject': 'Changed', 'body': 'Changed body'}
 
         def edit_template(text):
+            """Chooses "Other issue" and replaces the body of its template with the text."""
             self.choose('custom')
             self.open_editor()
             self.page.locator('#templateBody').fill(text)
 
         def edit_own_template():
+            """Chooses the stored own template and changes its template body."""
             self.choose(f'own:{1:016x}')
             self.open_editor()
             self.page.locator('#templateBody').fill('Edited own body')
 
         def fill_field():
+            """Changes a field from the default of its template."""
             self.choose('oldIssues')
             self.page.locator('#customFieldInput-duration').fill('two weeks')
 
-        def type_name():
-            self.choose('accountPause')
-            self.page.locator('#name').fill('Bob Driver')
-
         def open_changed(template):
+            """Opens a link with the template and waits for its changed subject."""
             self.open_link(self.page, self.make_link({'template': template}))
             expect(self.page.locator('#subject')).to_have_value('Changed')
 
         def leave_changed():
+            """Opens a changed built-in template from a link, then chooses another issue type."""
             open_changed({'key': 'custom', **changed_text})
             self.choose('accountPause')
 
         def open_senders():
+            """Opens a link that carries the sender's own template."""
             open_changed({'key': 'custom', 'name': 'Theirs', **changed_text})
 
         def leave_senders():
+            """Opens the sender's own template, then chooses an issue type."""
             open_senders()
             self.choose('accountPause')
         reasons = {
             'field': fill_field,
-            'typed name': type_name,
             'manual edit': lambda: self.page.locator('#body').fill('Hello'),
             'edited template': lambda: edit_template('Another body'),
             'invalid template': lambda: edit_template('Broken {{#if}}'),
@@ -216,11 +230,14 @@ class ClearQuestionTests(ClearTestCase):
                 self.assert_no_template()
 
     def test_clear_does_not_ask_when_nothing_entered_is_lost(self):
+        """A chosen template, changed recipients or an unchanged template of a link are cleared at once."""
         def change_recipients():
+            """Adds Jeff and replaces the custom address."""
             self.page.locator('#sendJeff').check()
             self.page.locator('#emailCustom').fill('other@example.com')
 
         def open_unchanged():
+            """Opens a link whose subject and body equal those of the built-in template."""
             template = self.page.evaluate('FLEX_CLAIMER_DATA.templates.accountPause')
             self.open_link(self.page, self.make_link({'template': {'key': 'accountPause', 'subject': template['subject'], 'body': template['body']}}))
             expect(self.page.locator('#type')).to_have_value('accountPause')
@@ -241,7 +258,20 @@ class ClearQuestionTests(ClearTestCase):
                 self.assert_no_template()
                 self.assertFalse(self.button().is_visible())
 
+    def test_clear_does_not_ask_after_a_typed_name_as_it_stays(self):
+        """The browser keeps a typed name, so Clear drops nothing: the name fills the field of the next template."""
+        self.open_fresh({'name': 'Ann Driver'})
+        self.choose('accountPause')
+        self.page.locator('#name').fill('Bob Driver')
+        asked = self.answer_dialogs()
+        self.button().click()
+        self.assertEqual(asked, [])
+        self.assert_no_template()
+        self.choose('accountPause')
+        self.assertEqual(self.page.locator('#name').input_value(), 'Bob Driver')
+
     def test_the_button_and_the_question_are_in_russian_and_fit_a_narrow_screen(self):
+        """At 360 px the button does not move the form or overflow, and sits at the right edge of its card head."""
         self.open_fresh({'language': 'ru'})
         self.page.set_viewport_size({'width': 360, 'height': 740})
         form_top = self.page.evaluate("document.getElementById('blockForm').offsetTop")

@@ -95,7 +95,7 @@ valid `YYYY-MM-DD` date and `HH:mm` time. For `block`, set defaults on `date`,
 Editing or switching templates updates untouched inputs to the template's
 defaults. Once you edit or clear a field, your input takes priority for the rest
 of the current page session, even after switching templates, until you select
-"Clear", which drops every value you entered. Clearing a default
+"Clear", which drops every value you entered but your name. Clearing a default
 leaves the field empty; a required field then needs a new value.
 
 Default values are part of the template, so an own template applies them again

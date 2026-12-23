@@ -30,7 +30,10 @@ This runs, without installing npm dependencies:
   trimming, the subject (a value with line breaks read as one line), an edit that changes nothing,
   every edit of the built-in templates reading exactly as typed, serialized models (restored,
   checked, their text mapped, and manual text that hides the whitespace before or after it),
-  plain text models, the empty model of an email without a template and the edit range of an input);
+  plain text models and the empty model of an email without a template);
+- the edit range module tests (`edit-range.test.mjs`, loading `src/edit-range.js`: the edit range of
+  an input from the selection the driver changed, and from comparing the texts when the selection
+  does not explain the change);
 - the leftover template variable tests (`template-variables.test.mjs`);
 - the UI text tests of the build's translation check (`ui-strings.test.mjs`: the texts found by
   parsing the page's HTML and scripts, so comments, strings and character references are handled
@@ -77,6 +80,8 @@ This runs, without installing npm dependencies:
   set against the stored ones, the suggested names, the name checks, and the added, replaced and
   skipped templates; `template-set-import-bases.test.mjs`: what the bases of imported templates
   point to afterwards);
+- the link templates module tests (`link-templates.test.mjs`: the templates opened from a share link: a new object
+  holds nothing, and clearing drops the texts and the sender's own template, keeping the same object of texts);
 - the template choice module tests (`template-choice.test.mjs`: the template text, trimming and
   comparing it, telling edited text from the stored one, and what a type menu key stands for: the share link's, the own or the built-in
   template and the base a template saved from it gets, none for a share link's own template, and
@@ -95,7 +100,8 @@ for file in tests/*.browser.py; do python3 "$file" || break; done
 ```
 
 Each file also runs on its own (`python3 tests/optional-fields.browser.py`). They share the page setup and
-the actions in `tests/helpers/browser.py`, `empty_start.py`, `export_dialog.py` and `import_dialog.py`.
+the actions in `tests/helpers/browser.py` (also the fake clipboards and the copy menu), `empty_start.py`,
+`export_dialog.py`, `import_dialog.py` and `shorteners.py` (the fake link shorteners).
 
 The browser suite loads the built HTML through a local Playwright route; it needs
 no server or external network access. Each test gets fresh browser storage.
@@ -116,6 +122,15 @@ draft in the address, and the check that no template is chosen):
   (compared with the page opened without a draft, also after a reload), the templates and the notice
   of a link gone for good, what stays in the browser's storage, template defaults filling the fields
   again, when it asks first and when it does not, a declined question, and Russian on a narrow screen.
+
+The copy menu items that copy a link have their own file:
+
+- `link-copying.browser.py`: without a draft each long and short link item copies nothing, asks no
+  shortener and says that there is nothing to share yet (also in Russian, following a language switch),
+  and an unreadable link stays in the address until the first edit; "Clear" drops a copy that still waits
+  for its link, for a shortener or for the clipboard (nothing is copied after it, and there is no status
+  and no dialog), a copy made after "Clear" works, and a second copy without "Clear" does not drop the
+  first one.
 
 The template sets have their own files:
 

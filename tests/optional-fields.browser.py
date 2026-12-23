@@ -8,54 +8,9 @@ from urllib.parse import parse_qs, urlsplit
 from playwright.sync_api import expect
 
 from helpers.browser import URL, STORAGE_KEY, BrowserTestCase, accept_dialog
+from helpers.shorteners import FakeShorteners
 
 FIELDS = ['date', 'start', 'end', 'station', 'name', 'details']
-CORS_HEADERS = {'Access-Control-Allow-Origin': '*'}
-
-
-class FakeShorteners:
-    """Answers the endpoints of the given shorteners on one page as the real services do, and records each request.
-
-    answers maps a host to (HTTP status, JSON body). Every answer allows any origin (Access-Control-Allow-Origin: *), as
-    the real services do. The CORS preflight of spoo.me's JSON POST (an OPTIONS request for its Content-Type header)
-    never reaches a route handler: Playwright answers the preflight of an intercepted cross-origin request itself (and
-    adds the CORS headers to a fulfilled answer that lacks them), so the handler only sees the POST; the explicit
-    header keeps the fake the same as the real service without depending on that. A host in hold is not answered
-    until release() is called, so a test can look at the page while the request is pending. requests holds each
-    answered request: host, method, url and post body."""
-
-    def __init__(self, page, answers, hold=()):
-        self.page, self.answers, self.hold = page, answers, set(hold)
-        self.requests, self.held = [], []
-        for host in answers:
-            page.route(f'https://{host}/**', self.handle)
-
-    def handle(self, route):
-        request = route.request
-        host = urlsplit(request.url).hostname
-        self.requests.append({'host': host, 'method': request.method, 'url': request.url, 'body': request.post_data})
-        if host in self.hold:
-            self.held.append((route, host))
-        else:
-            self.answer(route, host)
-
-    def answer(self, route, host):
-        status, body = self.answers[host]
-        route.fulfill(status=status, headers=CORS_HEADERS, content_type='application/json', body=json.dumps(body))
-
-    def wait_until_held(self):
-        """Waits until a request is held, for about two seconds."""
-        for _ in range(100):
-            if self.held:
-                return
-            self.page.wait_for_timeout(20)
-        raise AssertionError('no request was held')
-
-    def release(self):
-        """Answers every held request."""
-        held, self.held = self.held, []
-        for route, host in held:
-            self.answer(route, host)
 
 
 class OptionalFieldsTests(BrowserTestCase):
@@ -94,21 +49,6 @@ class OptionalFieldsTests(BrowserTestCase):
         page.remove_listener('dialog', accept_dialog)
         page.on('dialog', record)
         return seen
-
-    # Copy menu items that sit under More instead of on the top level of the menu.
-    COPY_MORE_ITEMS = ('copyOneLine', 'copyJson', 'copyAgentLink', 'copyShortAgentLink', 'copyTextLink', 'copyShortTextLink')
-
-    def copy_action(self, action, page=None):
-        """Open the Copy menu, expand More when the given action button (an element id) sits under it, and select it.
-
-        Works on the test's own page unless another page is given."""
-        page = page or self.page
-        toggle = page.locator('#copyMenu > summary')
-        self.assertEqual(toggle.count(), 1)
-        toggle.click()
-        if action in self.COPY_MORE_ITEMS:
-            page.locator('#copyMore').click()
-        page.locator(f'#{action}').click()
 
     def load_with_share(self, share='resolve', platform='Linux x86_64'):
         """Reload the page with a stub navigator.share (None removes it) and the given navigator.platform."""
@@ -2564,9 +2504,8 @@ class OptionalFieldsTests(BrowserTestCase):
     def test_copied_links_keep_only_their_own_view_from_the_page_query(self):
         page = self.new_page()
         self.open_link(page, URL + '?view=xml&ref=mail')
-        page.evaluate('''Object.defineProperty(navigator, 'clipboard', {
-          configurable: true, value: {writeText: async text => {window.testCopied = text;}}
-        });''')
+        page.locator('#body').fill('Draft')
+        self.stub_clipboard(page)
         copied = []
         for action in ['copyShareLink', 'copyAgentLink', 'copyTextLink']:
             page.evaluate('window.testCopied = undefined')
@@ -3027,35 +2966,6 @@ class OptionalFieldsTests(BrowserTestCase):
 
     # The query of the link of each kind: only its own view.
     QUERIES = {'share': '', 'agent': '?view=json', 'text': '?view=text'}
-
-    def stub_clipboard_items(self, refuses_write=False, page=None):
-        """Replaces the clipboard and ClipboardItem of the page (both exist only on secure pages) with ones that behave as
-        the browser's do for text/plain: write() takes ClipboardItems whose value may be a promise, waits for it, accepts
-        only a Blob of type text/plain, rejects when the promise rejects (or at once when refuses_write is set, as a browser
-        that wants a user gesture does) and otherwise keeps the text in window.testCopied. window.testClipboardCalls
-        records each call as {method, active}: active is whether the click's user activation was still on."""
-        (page or self.page).evaluate("""refusesWrite => {
-          window.testClipboardCalls = [];
-          const record = method => window.testClipboardCalls.push({method, active: navigator.userActivation.isActive});
-          window.ClipboardItem = class { constructor(items) { this.items = items; } };
-          Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {
-            writeText: async text => { record('writeText'); window.testCopied = text; },
-            write: async items => {
-              record('write');
-              if (refusesWrite) throw new DOMException('Denied', 'NotAllowedError');
-              const blob = await items[0].items['text/plain'];
-              if (!(blob instanceof Blob) || blob.type !== 'text/plain') throw new TypeError('Not a text/plain Blob');
-              window.testCopied = await blob.text();
-            },
-          }});
-        }""", refuses_write)
-
-    def copied_by(self, action):
-        """Selects a copy menu item that copies a link and returns the text it put on the clipboard."""
-        self.page.evaluate('window.testCopied = undefined')
-        self.copy_action(action)
-        self.page.wait_for_function('window.testCopied !== undefined')
-        return self.page.evaluate('window.testCopied')
 
     def test_each_short_copy_sends_the_long_link_of_its_kind_to_spoo_and_copies_the_short_link_it_returns(self):
         self.stub_clipboard()

@@ -137,6 +137,7 @@
   "Copy text link": "Копировать ссылку на текст",
   "JSON link copied. It contains the data you entered, so share it only with people you trust.": "Ссылка JSON скопирована. В ней есть введённые тобой данные, поэтому делись ею только с теми, кому доверяешь.",
   "Text link copied. It contains the data you entered, so share it only with people you trust.": "Ссылка на текст скопирована. В ней есть введённые тобой данные, поэтому делись ею только с теми, кому доверяешь.",
+  "Nothing to share yet: choose an issue type or write an email.": "Делиться пока нечем: выбери тип обращения или напиши письмо.",
   "The template was updated after this link was made. The email may differ from what the sender saw.": "Шаблон изменился после создания этой ссылки. Письмо может отличаться от того, что видел отправитель.",
   "This link is damaged or incomplete and could not be opened.": "Ссылка повреждена или неполная, открыть её не получилось.",
   "This link was made by an unknown version of the page and could not be opened.": "Ссылка создана неизвестной версией страницы, открыть её не получилось.",

@@ -92,22 +92,16 @@
     if(address!==undefined)preferences.addresses={custom:address};
     try {localStorage.setItem(STORAGE_KEY,JSON.stringify(preferences));return true;} catch {return false;}
   }
-  // Templates opened from a share link, by issue type: they apply to this page only and are never saved.
-  const linkTemplates = {};
-  // The own template of the sender opened from a share link, {name, id, template} (id only when the link carried one),
-  // shown in the type menu under FlexOwnTemplates.linkKey; undefined while the page has none. A link whose id names an
-  // own template stored on this page does not set it (see link-opening.js).
-  let linkOwn;
-  const dropLinkOwn=()=>{linkOwn=undefined;};
+  const linkTemplates=FlexLinkTemplates.create(); // The templates opened from a share link (see link-templates.js).
   // What a type menu key stands for (see FlexTemplateChoice.resolve), the selected one by default: its template is then the
   // active template the editor starts from (undefined while no template is chosen), own the selected own template (undefined
   // while a built-in issue type or no template is selected).
-  function templateChoice(key=$('type').value){return FlexTemplateChoice.resolve(key,{linkTemplates,linkOwn,ownTemplates:preferences.ownTemplates,builtins:defaults});}
+  function templateChoice(key=$('type').value){return FlexTemplateChoice.resolve(key,{linkTemplates:linkTemplates.texts,linkOwn:linkTemplates.own,ownTemplates:preferences.ownTemplates,builtins:defaults});}
   // Fills the "My templates" group with the own templates sorted by name, then the own template of a share link while
   // the page has one; names show as typed, untranslated.
   function showOwnTemplates(){
     const items=FlexOwnTemplates.sorted(preferences.ownTemplates).map(own=>({key:FlexOwnTemplates.menuKey(own.id),label:own.name}));
-    if(linkOwn)items.push({key:FlexOwnTemplates.linkKey,label:linkOwn.name});
+    if(linkTemplates.own)items.push({key:FlexOwnTemplates.linkKey,label:linkTemplates.own.name});
     typeMenu.setItems(FlexOwnTemplates.groupId,items);
   }
   // The editor's working copy of the active template: the email and the share link are built from it. Loading the
@@ -210,11 +204,13 @@
     if(FlexOwnTemplates.isOwnBase(own.base))setPlainText('baseName',source.name);else setUiText('baseName',source.label);
   }
   $('type').addEventListener('change',()=>{loadEditor();parametersChanged();});
+  // The subject and body as they are now in the template editor, also a text that fails the check.
+  function editorText(){return {subject:$('templateSubject').value,body:$('templateBody').value};}
   // Checks the editor's current subject and body: an empty one (after trim) or one that fails FlexTemplating.check shows
   // why in #templateStatus and disables both save buttons, valid text clears the status and enables them. Returns
   // whether the text is valid.
   function checkEditor(){
-    const subject=$('templateSubject').value,body=$('templateBody').value;
+    const {subject,body}=editorText();
     const problem=!subject.trim()||!body.trim()?{message:'Enter a template subject and body.'}:FlexTemplating.check(subject,body);
     if(problem)setUiText('templateStatus',problem.message,problem.detail);else setUiText('templateStatus','');
     setSaveEnabled(!problem);
@@ -225,27 +221,27 @@
   // email keep their last valid form.
   function templateEdited(){
     if(!checkEditor())return;
-    workingTemplate={subject:$('templateSubject').value,body:$('templateBody').value};blockFields.show(workingTemplate);parametersChanged();
+    workingTemplate=editorText();blockFields.show(workingTemplate);parametersChanged();
   }
   for(const id of ['templateSubject','templateBody'])$(id).addEventListener('input',templateEdited);
   // The own template editor actions (Save as a separate template, Save, Rename, Delete, the base buttons and the New
   // template dialog, see own-template-actions.js) are wired here, where every handler around them is wired; the page's
   // state reaches them through these deps, so this file stays its owner. preferences and linkTemplates are never
-  // rebound, so the objects are passed; linkOwn and workingTemplate are rebound, so they go through functions.
+  // rebound, so the objects are passed; workingTemplate is rebound, so it goes through a function.
   const ownTemplateActions=FlexOwnTemplateActions.create({
-    preferences,savePreferences,linkTemplates,dropLinkOwn,workingTemplate:()=>workingTemplate,templateChoice,
+    preferences,savePreferences,linkTemplates,editorText,workingTemplate:()=>workingTemplate,templateChoice,
     builtins:defaults,nameMaxLength:config.ownTemplates.nameMaxLength,typeMenu,typeTree,t,format,setUiText,setPlainText,
     showOwnTemplates,loadEditor,parametersChanged,showBase,
   });
   // Puts the editor and the working copy back to the active template; the email follows as after an edit.
   $('discardTemplateEdits').addEventListener('click',()=>{loadEditor();parametersChanged();});
   // Each input in the subject or the body is a manual edit of the draft. Its range comes from the selection the edit
-  // event changes, recorded before the input (see FlexEmailModel.editRange).
+  // event changes, recorded before the input (see FlexEditRange.editRange).
   for(const id of ['subject','body']){
     let selection;
     $(id).addEventListener('beforeinput',()=>{selection={start:$(id).selectionStart,end:$(id).selectionEnd};});
     $(id).addEventListener('input',event=>{
-      const range=FlexEmailModel.editRange(email.text()[id],$(id).value,selection,event.inputType);selection=undefined;
+      const range=FlexEditRange.editRange(email.text()[id],$(id).value,selection,event.inputType);selection=undefined;
       email.edit(id,range);
       // An email written without a template and emptied again counts as not written.
       if(!workingTemplate&&!$('subject').value&&!$('body').value)render();
@@ -288,7 +284,7 @@
   // email; the name and language never travel.
   function shareState(){
     const key=$('type').value,active=workingTemplate,choice=templateChoice(),{builtin}=choice;
-    const id=choice.own?.id??linkOwn?.id;
+    const id=choice.own?.id??linkTemplates.own?.id;
     const template=!active?undefined:choice.name!==undefined?{key:FlexShareLink.ownTemplateKey,name:choice.name,...id&&{id},subject:active.subject,body:active.body}:
       FlexTemplateChoice.same(active,builtin)?{key,builtin:FlexShareLink.fingerprint(builtin.subject,builtin.body)}:{key,subject:active.subject,body:active.body};
     const withoutName=text=>FlexShareLink.replaceName(text,$('name').value);
@@ -326,13 +322,20 @@
   function showModelEmail(model){textOnlyEdits=false;email=FlexEmailModel.restoreModel(model,blockFields.values(),emailText);showDraft();}
   // Opens the share link in the address on this page and shows what it tells about the link (see link-opening.js).
   const linkOpening=FlexLinkOpening.create({
-    builtins:defaults,t,savedName,preferences,linkTemplates,setLinkOwn:own=>{linkOwn=own;},typeMenu,showOwnTemplates,
+    builtins:defaults,t,savedName,preferences,linkTemplates,typeMenu,showOwnTemplates,
     loadEditor,render,restoreField:blockFields.restore,showTextEmail,showModelEmail,showRecipients:recipientGroup.show,
+  });
+  // Closes the Copy menu and gives the focus back to its button, as every item that copies does first.
+  function closeCopyMenu(){copyMenu.open=false;copyToggle.focus();}
+  // The items of the Copy menu that copy a link or a short link (see link-copying.js).
+  const linkCopying=FlexLinkCopying.create({
+    shortLinksConfig:config.shortLinks,t,setUiText,setUiTextBy,closeMenu:closeCopyMenu,
+    linkProcessed:()=>shareLinkOpening,hasDraft,writeShareLink,
   });
   // The "Clear" button of the "Issue and block" card (see clear.js).
   const clearButton=FlexClear.create({
-    t,hasDraft,emailEdited:()=>email.edited,templateChoice,linkTemplates,hasLinkOwn:()=>!!linkOwn,dropLinkOwn,showOwnTemplates,
-    blockFields,recipientGroup,clearLinkNotice:linkOpening.clearNotice,loadEditor,render,
+    t,hasDraft,emailEdited:()=>email.edited,templateChoice,linkTemplates,editorText,showOwnTemplates,
+    blockFields,recipientGroup,clearLinkNotice:linkOpening.clearNotice,cancelCopies:linkCopying.cancel,loadEditor,render,
   });
   const copyMenu=$('copyMenu'),copyToggle=copyMenu.querySelector('summary');
   document.addEventListener('click',event=>{if(!copyMenu.contains(event.target))copyMenu.open=false;});
@@ -368,7 +371,7 @@
     setUiText('actionStatus',successMessage);
   }
   async function copyEmail(format='text'){
-    copyMenu.open=false;copyToggle.focus();
+    closeCopyMenu();
     const message=format==='object'?'Email copied as a JSON object.':format==='line'?'Email body copied as a single-line JSON string.':'Email body copied.';
     await runEmailAction(async()=>{
       let text=$('body').value;
@@ -415,68 +418,6 @@
     });
   }
   $('share').addEventListener('click',shareEmailBody);
-  // The links the copy menu puts on the clipboard, by kind: the ids of the menu items that copy it (the long link and
-  // the short link made from it), the view the link opens (none: the form; json, text: the machine view of an agent
-  // link as JSON or plain text), the status the page then shows for the long link (texts in share-link.js, checked
-  // for translations) and the start of the status for the short link (texts in short-link.js, given to
-  // FlexShortLink.describe, which builds the rest).
-  const copiedLinks={
-    share:{button:'copyShareLink',shortButton:'copyShortShareLink',status:FlexShareLink.texts.copied.share,shortStatus:FlexShortLink.texts.copied.share},
-    agent:{button:'copyAgentLink',shortButton:'copyShortAgentLink',view:'json',status:FlexShareLink.texts.copied.agent,shortStatus:FlexShortLink.texts.copied.agent},
-    text:{button:'copyTextLink',shortButton:'copyShortTextLink',view:'text',status:FlexShareLink.texts.copied.text,shortStatus:FlexShortLink.texts.copied.text},
-  };
-  // The link of the given kind of copiedLinks with the current draft: the page address with the draft in its fragment.
-  // The draft is written to the address first, once the opened link is processed. The page's own query (another view,
-  // tracking parameters) does not travel; a link carries only its own view.
-  async function draftLink(kind){
-    await shareLinkOpening;await writeShareLink();
-    const url=new URL(location.href);url.search='';
-    if(copiedLinks[kind].view)url.searchParams.set('view',copiedLinks[kind].view);
-    return url.href;
-  }
-  // Copies the page address with the current draft as a link of the given kind of copiedLinks.
-  // Unlike the email copies it does not check the draft: a share link may carry unfinished work.
-  async function copyShareLink(kind){
-    copyMenu.open=false;copyToggle.focus();
-    const link=await draftLink(kind);
-    if(await FlexClipboard.writeText(link)){setUiText('actionStatus',copiedLinks[kind].status);return;}
-    window.prompt(t('Copy this link using Ctrl/Cmd+C:'),link);
-    setUiText('actionStatus','Automatic copying is unavailable. Copy the link from the dialog.');
-  }
-  for(const [kind,{button}] of Object.entries(copiedLinks))$(button).addEventListener('click',()=>copyShareLink(kind));
-  // The link shorteners of config.json, made once at page start so the short links they made stay in page memory.
-  const shortLinks=FlexShortLink.create(config.shortLinks);
-  // Copies a short link for the link of the given kind: sends the same long link as the long item copies to the link
-  // shorteners and copies the short link they return. The status tells that the data was sent to the shortener and for
-  // how long the link lives; when no shortener made a link it tells why, and nothing is copied. When the short link
-  // cannot be copied automatically it is offered in a dialog, and the status still tells where the data went.
-  // Firefox and Safari write to the clipboard only during the user's click, which is over before a shortener answers.
-  // So where the browser can write a ClipboardItem, the write starts in the click with a promise of the short link
-  // as its content, and rejects, copying nothing, when no short link is made. When that write fails although a short
-  // link was made, or the browser cannot write items, the link is written afterwards by FlexClipboard.writeText.
-  async function copyShortLink(kind){
-    copyMenu.open=false;copyToggle.focus();
-    setUiText('actionStatus',FlexShortLink.texts.making);
-    const shortening=draftLink(kind).then(link=>shortLinks.shorten(link));
-    let written=false;
-    if(navigator.clipboard?.write&&window.ClipboardItem){
-      // A Blob, as Chrome 98 to 132 takes no string here. The rejection reaches the clipboard write, which reports it.
-      const blob=shortening.then(result=>{
-        if(!result.ok)throw new Error('No short link was made');
-        return new Blob([result.shortLink],{type:'text/plain'});
-      });
-      blob.catch(()=>{});
-      try{await navigator.clipboard.write([new ClipboardItem({'text/plain':blob})]);written=true;}catch{}
-    }
-    const result=await shortening;
-    if(result.ok&&!written&&!await FlexClipboard.writeText(result.shortLink)){
-      window.prompt(t('Copy this link using Ctrl/Cmd+C:'),result.shortLink);
-      setUiTextBy('actionStatus',()=>`${t('Automatic copying is unavailable. Copy the link from the dialog.')} ${FlexShortLink.details(result,t)}`);
-      return;
-    }
-    setUiTextBy('actionStatus',()=>FlexShortLink.describe(result,copiedLinks[kind].shortStatus,t));
-  }
-  for(const [kind,{shortButton}] of Object.entries(copiedLinks))$(shortButton).addEventListener('click',()=>copyShortLink(kind));
   $('blockForm').addEventListener('submit',event=>{event.preventDefault();$('createEmail').click();});
   applyLanguage();showOwnTemplates();loadEditor();render();
   // Once the link is processed, user edits write the draft; only an applied draft replaces the link at once,

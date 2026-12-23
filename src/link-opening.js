@@ -5,9 +5,8 @@
 //   t(text)                       the text in the page's language
 //   savedName()                   the name saved in this browser, or ''; it fills {{name}} in an opened link
 //   preferences                   the page's preferences, whose ownTemplates are the stored own templates
-//   linkTemplates                 the templates opened from a share link, by type menu key; the link's one is added
-//   setLinkOwn(own)               keeps the sender's own template {name, id, template} of the link for the page
-//                                 (id only when the link carried one)
+//   linkTemplates                 the templates opened from a share link (see link-templates.js); the link's one is
+//                                 added: its text by type menu key, or the sender's own template
 //   typeMenu                      the type menu (see type-menu.js), synced after the link selects a template
 //   showOwnTemplates()            fills the "My templates" group of the type menu
 //   loadEditor()                  loads the selected template into the editor and lays the fields out
@@ -25,8 +24,9 @@
 
   // Wires the opening of a share link with deps (see the header comment) and returns {open, showNotice,
   // clearNotice}. Call it once; the link is opened by open(), after the form's elements are filled.
-  function create({builtins, t, savedName, preferences, linkTemplates, setLinkOwn, typeMenu, showOwnTemplates,
+  function create({builtins, t, savedName, preferences, linkTemplates, typeMenu, showOwnTemplates,
     loadEditor, render, restoreField, showTextEmail, showModelEmail, showRecipients}) {
+    // The element with the id.
     const $ = id => document.getElementById(id);
     // What the page tells about the opened share link, one line each; functions, so they read in the current language.
     const linkMessages = [];
@@ -75,16 +75,16 @@
           const stored = opened.id !== undefined && preferences.ownTemplates.some(own => own.id === opened.id);
           if (stored) {
             const key = root.FlexOwnTemplates.menuKey(opened.id);
-            linkTemplates[key] = opened.template;
+            linkTemplates.texts[key] = opened.template;
             $('type').value = key;
           } else {
-            setLinkOwn({name: opened.name, ...opened.id !== undefined && {id: opened.id}, template: opened.template});
+            linkTemplates.own = {name: opened.name, ...opened.id !== undefined && {id: opened.id}, template: opened.template};
             showOwnTemplates();
             $('type').value = root.FlexOwnTemplates.linkKey;
           }
           typeMenu.sync();
         } else if (opened.template) {
-          linkTemplates[opened.key] = opened.template;
+          linkTemplates.texts[opened.key] = opened.template;
         }
         if (opened.key) {
           $('type').value = opened.key;

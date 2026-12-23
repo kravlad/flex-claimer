@@ -19,20 +19,18 @@
   // Wires the fields with deps (see the header comment) and returns {show, values, isEdited, edited, entered,
   // restore, checkRequired, reset}. Call it once, after the form's elements exist; the fields are laid out by show().
   function create({savedName, onEdit, t, setUiText}) {
+    // The element with the id.
     const $ = id => document.getElementById(id);
     // The inputs by key: the standard ones, then the custom ones in the order they were made.
     const fieldInputs = new Map(fieldIds.map(id => [id, $(id)]));
     // The keys of the fields edited by the driver or set by a share link, in the order they were first edited; a saved
     // name is among them from the start (see reset).
     const editedFields = new Set();
-    // Whether the driver typed in the name input on this page; editedFields holds a saved name from the start.
-    let nameTyped = false;
 
     // The input listener of every field: marks it edited, drops its validity message and tells the page.
     function fieldChanged(event) {
       const key = event.target.dataset.fieldKey || event.target.id;
       editedFields.add(key);
-      if (key === 'name') nameTyped = true;
       event.target.setCustomValidity('');
       onEdit();
     }
@@ -103,10 +101,10 @@
       return Object.fromEntries(keys.map(key => [key, fieldInputs.get(key).value]));
     }
 
-    // Whether the driver or a share link entered a value: an edited field is not empty (after trim). The name counts
-    // only when it was typed on this page, not when it was filled from this browser.
+    // Whether the driver or a share link entered a value: an edited field is not empty (after trim). The name does not
+    // count, as the browser keeps a typed one and reset fills it in again.
     function entered() {
-      return [...editedFields].some(key => (key !== 'name' || nameTyped) && fieldInputs.get(key).value.trim());
+      return Object.values(edited()).some(value => value.trim() !== '');
     }
 
     // Sets a field of a share link: makes the custom input if there is none and marks the field edited.
@@ -136,7 +134,6 @@
       $('name').value = savedName();
       editedFields.clear();
       if (savedName()) editedFields.add('name');
-      nameTyped = false;
     }
 
     reset();
