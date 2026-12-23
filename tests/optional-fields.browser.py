@@ -1,20 +1,15 @@
 """Browser regression checks; build dist/index.html before running this file."""
 import json
 import re
-import shutil
 import time
 import unittest
-from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import expect
 
-ROOT = Path(__file__).resolve().parents[1]
-URL = 'http://flex-claimer.test/'
-STORAGE_KEY = 'flex-claimer.preferences.v1'
+from helpers.browser import URL, STORAGE_KEY, BrowserTestCase, accept_dialog
+
 FIELDS = ['date', 'start', 'end', 'station', 'name', 'details']
-# The link shorteners the page may ask; no test may reach the real ones (see watch_network).
-SHORTENER_HOSTS = ('spoo.me', 'is.gd', 'v.gd')
 CORS_HEADERS = {'Access-Control-Allow-Origin': '*'}
 
 
@@ -63,72 +58,7 @@ class FakeShorteners:
             self.answer(route, host)
 
 
-def accept_dialog(dialog):
-    """The default dialog handler of every test page: accepts the dialog with its default value."""
-    dialog.accept()
-
-
-class OptionalFieldsTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.playwright = sync_playwright().start()
-        options = {'headless': True, 'args': ['--no-sandbox']}
-        chromium = shutil.which('chromium') or shutil.which('chromium-browser')
-        if chromium:
-            options['executable_path'] = chromium
-        cls.browser = cls.playwright.chromium.launch(**options)
-        cls.html = (ROOT / 'dist/index.html').read_text()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.browser.close()
-        cls.playwright.stop()
-
-    def setUp(self):
-        self.context = self.browser.new_context(viewport={'width': 1200, 'height': 900})
-        self.page = self.context.new_page()
-        self.errors = []
-        self.outside_requests = []
-        self.watch_network(self.page)
-        self.page.on('pageerror', lambda error: self.errors.append(str(error)))
-        self.page.on('dialog', accept_dialog)
-        self.serve(self.page)
-        self.page.add_init_script('''HTMLAnchorElement.prototype.click = function() {
-          if (this.href.startsWith('mailto:')) window.testMailto = this.href;
-        };''')
-        self.page.goto(URL)
-        self.choose('custom')
-        self.open_editor()
-        self.page.locator('#date').fill('2026-10-01')
-
-    def tearDown(self):
-        self.context.close()
-        self.assertEqual(self.errors, [])
-
-    def watch_network(self, page):
-        """Records each request the page makes outside the served page, and aborts every request to a link shortener
-        that a test has not answered itself, so a test that forgets its own route fails instead of calling the service.
-        The abort is a route of the page's context; a route of the page, such as FakeShorteners installs, is used first."""
-        for host in SHORTENER_HOSTS:
-            page.context.route(f'https://{host}/**', lambda route: route.abort())
-        page.on('request', lambda request: request.url.startswith('http') and not request.url.startswith(URL)
-                and self.outside_requests.append((request.method, request.url)))
-
-    def serve(self, page):
-        """Serves the built page at URL, also with a query, so share links of any form open."""
-        page.route(URL + '**', lambda route: route.fulfill(body=self.html, content_type='text/html'))
-
-    def choose(self, key):
-        self.page.locator('#typeButton').click()
-        leaf = self.page.locator(f'[data-key="{key}"]')
-        if not leaf.is_visible():
-            group = leaf.locator('xpath=../..').locator('xpath=preceding-sibling::button')
-            group.focus()
-            group.press('ArrowRight')
-        leaf.focus()
-        leaf.press('Enter')
-        self.assertEqual(self.page.locator('#type').input_value(), key)
-
+class OptionalFieldsTests(BrowserTestCase):
     def fields_are(self, expected, required=()):
         for field in FIELDS:
             with self.subTest(field=field):
@@ -141,34 +71,12 @@ class OptionalFieldsTests(unittest.TestCase):
                     marker = ('· обязательно' if field in required else '· необязательно') if lang == 'ru' else ('· required' if field in required else '· optional')
                     self.assertEqual(self.page.locator(f'#{field}Requirement').inner_text(), marker)
 
-    def open_editor(self, page=None):
-        """Opens the template editor of the page (the test's own by default); selecting a type never opens it."""
-        (page or self.page).locator('#templateEditor').evaluate('el => { el.open = true; }')
-
     def apply_template(self, subject, body):
         self.choose('custom')
         self.open_editor()
         self.page.locator('#templateSubject').fill(subject)
         self.page.locator('#templateBody').fill(body)
         self.assertEqual(self.page.locator('#templateSubject').input_value(), subject)
-
-    def answer_dialogs(self, *answers, page=None):
-        """Answers the next dialogs of the page (the test's own by default) in order with the given texts instead of
-        accepting them with their default; None dismisses one, and dialogs past the answers are dismissed. Returns the
-        list that records each dialog as (type, message)."""
-        page = page or self.page
-        seen, pending = [], list(answers)
-
-        def answer(dialog):
-            seen.append((dialog.type, dialog.message))
-            text = pending.pop(0) if pending else None
-            if text is None:
-                dialog.dismiss()
-            else:
-                dialog.accept(text)
-        page.remove_listener('dialog', accept_dialog)
-        page.on('dialog', answer)
-        return seen
 
     def record_prompt_defaults(self, accept, page=None):
         """Replaces the default dialog handler of the page (the test's own by default) with one that accepts each
@@ -186,10 +94,6 @@ class OptionalFieldsTests(unittest.TestCase):
         page.remove_listener('dialog', accept_dialog)
         page.on('dialog', record)
         return seen
-
-    def stored_own_templates(self, page=None):
-        """The own templates stored in the page's preferences."""
-        return json.loads(self.storage(page or self.page)[STORAGE_KEY])['ownTemplates']
 
     # Copy menu items that sit under More instead of on the top level of the menu.
     COPY_MORE_ITEMS = ('copyOneLine', 'copyJson', 'copyAgentLink', 'copyShortAgentLink', 'copyTextLink', 'copyShortTextLink')
@@ -266,10 +170,10 @@ class OptionalFieldsTests(unittest.TestCase):
         page.locator('#language').select_option('ru')
         self.assertEqual(last.inner_text().replace('›', '').strip(), 'Мои шаблоны')
 
-    def test_with_no_own_templates_my_templates_opens_with_new_template_as_its_only_item_translated(self):
+    def test_with_no_own_templates_my_templates_opens_with_only_its_actions_translated(self):
         group = self.page.locator('#typeMenuList > li > .menu-group').last
         submenu = group.locator('xpath=following-sibling::ul')
-        for language, label in [('en', 'New template…'), ('ru', 'Новый шаблон…')]:
+        for language, labels in [('en', ['New template…', 'Import…', 'Export…']), ('ru', ['Новый шаблон…', 'Импорт…', 'Экспорт…'])]:
             for how in ['ArrowRight', 'Enter', 'Space']:
                 with self.subTest(language=language, how=how):
                     self.page.locator('#language').select_option(language)
@@ -279,34 +183,22 @@ class OptionalFieldsTests(unittest.TestCase):
                     self.assertTrue(submenu.is_visible())
                     self.assertEqual(group.get_attribute('aria-expanded'), 'true')
                     entry = submenu.locator('.menu-entry')
-                    self.assertEqual([text.strip() for text in entry.all_text_contents()], [label])
-                    self.assertEqual((entry.get_attribute('role'), entry.get_attribute('aria-checked')), ('menuitem', None))
+                    self.assertEqual([text.strip() for text in entry.all_text_contents()], labels)
+                    self.assertEqual(entry.evaluate_all('items => items.map(item => [item.getAttribute("role"), item.getAttribute("aria-checked")])'), [['menuitem', None]] * 3)
                     self.assertEqual(self.page.evaluate('document.activeElement.dataset.key'), 'own:new')
                     self.page.keyboard.press('Escape')
                     self.page.keyboard.press('Escape')
                     self.assertTrue(self.page.locator('#typeMenuList').is_hidden())
 
-    def test_new_template_is_the_first_item_of_my_templates_before_the_own_templates(self):
+    def test_the_actions_are_the_first_items_of_my_templates_before_the_own_templates(self):
         self.seed_own_templates(self.own_template(1, 'beta'), self.own_template(2, 'Alpha'))
         own_group = self.page.locator('#typeMenuList > li > .menu-group').last.locator('xpath=following-sibling::ul')
         entries = own_group.locator('.menu-entry')
-        self.assertEqual([text.strip() for text in entries.all_text_contents()], ['New template…', 'Alpha', 'beta'])
-        self.assertEqual([entries.nth(i).get_attribute('role') for i in range(3)], ['menuitem', 'menuitemradio', 'menuitemradio'])
+        self.assertEqual([text.strip() for text in entries.all_text_contents()], ['New template…', 'Import…', 'Export…', 'Alpha', 'beta'])
+        self.assertEqual([entries.nth(i).get_attribute('role') for i in range(5)], ['menuitem'] * 3 + ['menuitemradio'] * 2)
         self.choose(f'own:{1:016x}')
-        self.assertEqual([text.strip() for text in entries.all_text_contents()], ['New template…', 'Alpha', 'beta'])
+        self.assertEqual([text.strip() for text in entries.all_text_contents()], ['New template…', 'Import…', 'Export…', 'Alpha', 'beta'])
         self.assertEqual(entries.first.get_attribute('aria-checked'), None)
-
-    def open_new_template(self, how='Enter'):
-        """Opens the "New template…" dialog from the type menu, activating the item by the given key or by a click."""
-        self.page.locator('#typeButton').click()
-        group = self.page.locator('#typeMenuList > li > .menu-group').last
-        group.focus()
-        group.press('ArrowRight')
-        item = self.page.locator('[data-key="own:new"]')
-        if how == 'click':
-            item.click()
-        else:
-            item.press(how)
 
     def test_new_template_opens_the_new_template_dialog_and_keeps_the_issue_type_and_the_email(self):
         email = (self.page.locator('#subject').input_value(), self.page.locator('#body').input_value())
@@ -500,23 +392,6 @@ class OptionalFieldsTests(unittest.TestCase):
                 self.assertEqual(self.page.locator('#newTemplateName').input_value(), '')
                 self.page.locator('#newTemplateCancel').click()
 
-    def based_on_builtin(self, number, name, key, subject=None, body=None):
-        """A stored own template with an id made from number, based on the built-in template key; its recorded base
-        text is the shipped text unless subject or body is given, and its own text is the recorded base text."""
-        builtin = self.page.evaluate('key => FLEX_CLAIMER_DATA.templates[key]', key)
-        base = {'key': key, 'subject': builtin['subject'] if subject is None else subject, 'body': builtin['body'] if body is None else body}
-        return {**self.own_template(number, name, base['subject'], base['body']), 'base': base}
-
-    def based_on_own(self, number, name, source):
-        """A stored own template with an id made from number, based on the stored own template source with its text."""
-        return {**self.own_template(number, name, source['subject'], source['body']),
-                'base': {'id': source['id'], 'subject': source['subject'], 'body': source['body']}}
-
-    def base_line(self):
-        """The "Made from" line of the editor as shown, or None while it is hidden."""
-        line = self.page.locator('#baseLine')
-        return line.inner_text().strip() if line.is_visible() else None
-
     def test_the_editor_of_an_own_template_based_on_a_built_in_one_shows_its_translated_label_and_the_use_base_button(self):
         self.seed_own_templates(self.based_on_builtin(1, 'Paused', 'accountPause'))
         self.choose(f'own:{1:016x}')
@@ -606,11 +481,6 @@ class OptionalFieldsTests(unittest.TestCase):
         self.assertEqual(self.editor_text(), ('Source subject', 'Source body'))
         self.assertEqual(self.page.locator('#body').input_value(), 'My manual draft')
         self.assertTrue(self.page.locator('#pendingNotice').is_visible())
-
-    def base_note(self):
-        """The text of the note that the base template has changed, or None while it is hidden."""
-        note = self.page.locator('#baseNotice')
-        return note.inner_text().split('\n')[0].strip() if note.is_visible() else None
 
     def test_the_base_note_shows_under_the_menu_with_only_a_hide_button_while_a_built_in_base_differs_from_its_recorded_text_also_with_the_editor_closed(self):
         self.seed_own_templates(self.based_on_builtin(1, 'Changed', 'accountPause', 'Old subject', 'Old body'), self.based_on_builtin(2, 'Same', 'accountPause'))
@@ -958,8 +828,8 @@ class OptionalFieldsTests(unittest.TestCase):
 
     def test_the_editor_has_no_apply_and_save_or_restore_default_buttons_in_either_language(self):
         self.open_editor()
-        for language, hint, buttons in [('en', 'Edits apply to this email only. To keep them, save them as a separate template.', ['Save', 'Save as a separate template', 'Rename', 'Discard edits', 'Delete template']),
-                                        ('ru', 'Правки применяются только к этому письму. Чтобы оставить их, сохрани их как отдельный шаблон.', ['Сохранить', 'Сохранить как отдельный шаблон', 'Переименовать', 'Отменить правки', 'Удалить шаблон'])]:
+        for language, hint, buttons in [('en', 'Edits apply to this email only. To keep them, save them as a separate template.', ['Save', 'Save as a separate template', 'Rename', 'Export…', 'Discard edits', 'Delete template']),
+                                        ('ru', 'Правки применяются только к этому письму. Чтобы оставить их, сохрани их как отдельный шаблон.', ['Сохранить', 'Сохранить как отдельный шаблон', 'Переименовать', 'Экспорт…', 'Отменить правки', 'Удалить шаблон'])]:
             with self.subTest(language=language):
                 self.page.locator('#language').select_option(language)
                 self.assertEqual(self.page.locator('#saveTemplate, #resetTemplate').count(), 0)
@@ -968,8 +838,8 @@ class OptionalFieldsTests(unittest.TestCase):
                     self.assertNotIn(gone, text)
                 self.assertIn(hint, text)
                 self.assertEqual(self.page.locator('.template-actions button').all_inner_texts(), buttons)
-                # On a built-in template the own template's Save, Rename and Delete are hidden.
-                self.assertEqual(self.page.locator('.template-actions button:visible').all_inner_texts(), [buttons[1], buttons[3]])
+                # On a built-in template the own template's Save, Rename, Export and Delete are hidden.
+                self.assertEqual(self.page.locator('.template-actions button:visible').all_inner_texts(), [buttons[1], buttons[4]])
 
     def test_save_as_a_separate_template_on_an_edited_built_in_template_asks_only_for_a_name_and_selects_it(self):
         builtin = self.page.evaluate('FLEX_CLAIMER_DATA.templates.custom')
@@ -994,22 +864,6 @@ class OptionalFieldsTests(unittest.TestCase):
         self.choose('custom')
         self.assertEqual((self.page.locator('#templateSubject').input_value(), self.page.locator('#templateBody').input_value()),
                          (builtin['subject'], builtin['body']))
-
-    def seed_own_templates(self, *templates):
-        """Stores the given own templates in the test's own page and reloads it with the template editor open; the issue
-        type is the one the share link in the address holds."""
-        self.page.evaluate('([key, value]) => localStorage.setItem(key, value)', [STORAGE_KEY, json.dumps({'ownTemplates': list(templates)})])
-        self.page.reload()
-        self.open_editor()
-
-    def own_template(self, number, name, subject='Own subject', body='Own body'):
-        """A stored own template with an id made from number."""
-        return {'id': f'{number:016x}', 'name': name, 'subject': subject, 'body': body}
-
-    def own_menu_names(self):
-        """The labels of the "My templates" group, in menu order."""
-        own_group = self.page.locator('#typeMenuList > li > .menu-group').last.locator('xpath=following-sibling::ul')
-        return [label.strip() for label in own_group.locator('.menu-item').all_text_contents()]
 
     def test_own_templates_are_listed_alphabetically_ignoring_case_with_names_as_typed_and_untranslated(self):
         self.seed_own_templates(self.own_template(1, 'gamma'), self.own_template(2, 'Language'), self.own_template(3, 'beta'), self.own_template(4, 'Alpha'))
@@ -1164,10 +1018,6 @@ class OptionalFieldsTests(unittest.TestCase):
         self.page.locator('#saveOwnTemplate').click()
         self.assertEqual(self.page.locator('#templateStatus').inner_text(),
                          'Шаблон сохранён только для этой страницы. Браузер не разрешил сохранение, поэтому шаблон работает, пока страница открыта.')
-
-    def editor_text(self):
-        """The subject and body of the template editor."""
-        return self.page.locator('#templateSubject').input_value(), self.page.locator('#templateBody').input_value()
 
     def test_save_on_an_own_template_overwrites_its_text_without_a_dialog_and_the_text_survives_a_reload(self):
         builtin = self.page.evaluate('FLEX_CLAIMER_DATA.templates.custom')
@@ -1589,11 +1439,6 @@ class OptionalFieldsTests(unittest.TestCase):
         [made] = self.stored_own_templates()
         self.assertEqual(made, {'id': made['id'], 'name': 'From the link', 'subject': 'Link subject', 'body': 'Link body',
                                 'base': {'key': 'custom', 'subject': builtin['subject'], 'body': builtin['body']}})
-
-    def named_link(self, name='Gate code', subject='Gate {{station}}', body='Shared body {{date}}', id=None):
-        """A share link that carries an own template of the sender under name, and its id when one is given."""
-        return self.make_link({'template': {'key': 'custom', 'name': name, **({} if id is None else {'id': id}),
-                                            'subject': subject, 'body': body}})
 
     def test_a_share_link_of_an_own_template_carries_its_name_and_working_text_and_no_base(self):
         builtin = self.page.evaluate('FLEX_CLAIMER_DATA.templates.custom')
@@ -2823,29 +2668,6 @@ class OptionalFieldsTests(unittest.TestCase):
         self.assert_address_state(expected)
         self.assertEqual(self.page.evaluate('history.length'), length)
 
-    def new_page(self, preferences=None):
-        """Opens the page in a fresh browser context, optionally with saved preferences; errors fail the test."""
-        context = self.browser.new_context(viewport={'width': 1200, 'height': 900})
-        self.addCleanup(context.close)
-        page = context.new_page()
-        page.on('pageerror', lambda error: self.errors.append(str(error)))
-        page.on('dialog', accept_dialog)
-        self.watch_network(page)
-        self.serve(page)
-        if preferences is not None:
-            page.goto(URL)
-            page.evaluate('([key, value]) => localStorage.setItem(key, value)', [STORAGE_KEY, json.dumps(preferences)])
-        return page
-
-    def open_link(self, page, link):
-        """Loads a link as a new document; a link that differs only in its fragment would not reload the page."""
-        page.goto('about:blank')
-        page.goto(link)
-
-    def storage(self, page):
-        """Returns every localStorage entry of the page as a dict."""
-        return page.evaluate('Object.fromEntries(Object.entries(localStorage))')
-
     def test_a_share_link_opens_the_senders_draft_in_another_browser_without_changing_its_storage(self):
         self.page.locator('#language').select_option('ru')
         expected = self.make_sender_draft(body='Thanks, Sender Person')
@@ -2892,10 +2714,6 @@ class OptionalFieldsTests(unittest.TestCase):
         self.open_link(saved, self.page.evaluate('location.href'))
         expect(saved.locator('#details')).to_have_value('Ask Receiver Person')
         self.assertEqual(saved.locator('#customFields input[data-field-key="weekday"]').input_value(), 'Receiver Person day')
-
-    def make_link(self, state):
-        """Encodes a share link state with the page's own module."""
-        return URL + '#' + self.page.evaluate('state => FlexShareLink.encode(state)', state)
 
     def test_a_built_in_marker_opens_the_built_in_template_over_a_stored_replacement_and_notes_its_update(self):
         builtin = self.page.evaluate('FLEX_CLAIMER_DATA.templates.custom')
@@ -3219,12 +3037,6 @@ class OptionalFieldsTests(unittest.TestCase):
 
     # The query of the link of each kind: only its own view.
     QUERIES = {'share': '', 'agent': '?view=json', 'text': '?view=text'}
-
-    def stub_clipboard(self, page=None):
-        """Replaces the clipboard of the page with one that keeps the last copied text in window.testCopied."""
-        (page or self.page).evaluate('''Object.defineProperty(navigator, 'clipboard', {
-          configurable: true, value: {writeText: async text => {window.testCopied = text;}}
-        });''')
 
     def stub_clipboard_items(self, refuses_write=False, page=None):
         """Replaces the clipboard and ClipboardItem of the page (both exist only on secure pages) with ones that behave as

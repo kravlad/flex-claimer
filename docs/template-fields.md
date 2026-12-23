@@ -65,6 +65,12 @@ only, and "Save as a separate template" offers the name to keep it as their own.
 When the browser that opens the link stores the own template with that id (the
 sender's own browser, for example after a reload), that template is selected
 instead and opens with the link's text as an edit for that page only.
+"Export…" in "My templates" (or in the editor, for the selected own template)
+puts the own templates you tick into one template set, which you download, share
+or copy as text; it warns when a base template stays out of the set or your saved
+name is in it. "Import…" reads a set from a file or pasted text in the same or
+another browser and shows each template before anything is saved: for one that
+matches yours you choose "Keep both", "Replace" or "Skip".
 "Discard
 edits" puts the editor back to the active template, which for a built-in
 template is the current repository version. Values are kept while

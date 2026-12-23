@@ -1,6 +1,6 @@
 // Own template actions: the template editor's buttons that save, rename and delete own templates, follow or hide
-// their base, and the New template dialog. create wires their handlers on the page's elements and returns
-// openNewTemplate, the type menu's "New template…" action. The page (app.js) keeps owning its state; every part of
+// their base, the New template dialog, and the export and import dialogs of template sets. create wires their handlers
+// on the page's elements and returns menuActions, the actions of the type menu's action leaves by key. The page (app.js) keeps owning its state; every part of
 // it these actions read or change comes in through deps:
 //   preferences          the page's preferences object; its ownTemplates is read here and set only by
 //                        setOwnTemplates, the one write of the list
@@ -23,12 +23,13 @@
 //   showBase()           refreshes the editor's base line and the base note
 // t and setUiText are called under these names, so the UI text check (scripts/ui-strings.mjs) finds their literals.
 // Elements are read from document at call time. Template data comes from root.FlexOwnTemplates and
-// root.FlexTemplateChoice, so own-templates.js and template-choice.js load first.
+// root.FlexTemplateChoice, and the template set dialogs from root.FlexTemplateSetExportDialog and
+// root.FlexTemplateSetImportDialog, so their scripts load first.
 (root => {
   'use strict';
 
   // Wires the own template actions on the page's elements with the page's state and functions in deps (see the
-  // header comment) and returns {openNewTemplate}. Call it once, after the editor's elements exist.
+  // header comment) and returns {menuActions}: type menu action key → function. Call it once, after the editor's elements exist.
   function create(deps) {
     const {preferences, savePreferences, linkTemplates, dropLinkOwn, workingTemplate, templateChoice, builtins, nameMaxLength,
       typeMenu, typeTree, t, format, setUiText, setPlainText, showOwnTemplates, loadEditor, parametersChanged, showBase} = deps;
@@ -238,7 +239,25 @@
       storeOwnTemplate({name: checked.name, subject: base?.subject ?? '', body: base?.body ?? '', base}, checked.clash);
     });
 
-    return {openNewTemplate};
+    // Whether the page holds unsaved edits of the stored own template: the editor's text while the template is
+    // selected (also a text that fails the check), else the text a share link opened for it (linkTemplates).
+    function hasUnsavedEdits(own) {
+      const key = root.FlexOwnTemplates.menuKey(own.id);
+      const text = key === $('type').value ? {subject: $('templateSubject').value, body: $('templateBody').value} : linkTemplates[key];
+      return Boolean(text) && root.FlexTemplateChoice.edited(text, own);
+    }
+
+    const exportDialog = root.FlexTemplateSetExportDialog.create({preferences, hasUnsavedEdits, t, format, setUiText, setPlainText});
+    const importDialog = root.FlexTemplateSetImportDialog.create({preferences, setOwnTemplates, savePreferences, hasUnsavedEdits, workingTemplate,
+      templateChoice, builtins, nameMaxLength, t, format, setUiText, setPlainText, showOwnTemplates, loadEditor, parametersChanged, showBase});
+    // "Export…" in the editor opens the export dialog with only the selected own template ticked.
+    $('exportOwnTemplate').addEventListener('click', () => exportDialog.open([templateChoice().own.id]));
+
+    return {menuActions: {
+      [root.FlexOwnTemplates.newKey]: openNewTemplate,
+      [root.FlexOwnTemplates.importKey]: () => importDialog.open(),
+      [root.FlexOwnTemplates.exportKey]: () => exportDialog.open(),
+    }};
   }
 
   root.FlexOwnTemplateActions = {create};
