@@ -78,3 +78,11 @@ Made on the way:
 ## Suggested skills for the next session
 
 `code-review`, `review-feedback`, `code-quality`, `investigation`; before a fix `dev-workflow`, `git-workflow`, `tdd`, `debugging`.
+
+## Review
+- Branch: `feat/template-export-import`
+- Fixed point: `3012963`
+- Reviewed commit: `142d4d5`
+- Fix decision: fix all confirmed findings (Standards S1–S7 and S9, Spec P1–P3) except S8, by the user's decision:
+  `src/template-set.js` keeps its own reading of Handlebars tags in place of `Handlebars.parse`; none rejected
+- Fix commits: `1eb3ecf`
