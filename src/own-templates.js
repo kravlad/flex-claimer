@@ -2,7 +2,7 @@
 // as plain data. The module reads them back from storage, checks names, sorts them and builds the updated list
 // on saving, renaming (also over another template of the same name), deleting and following the base template.
 // Pure data in and out; every web API is read from root at call time so tests can withhold it. Template checks come
-// from root.FlexTemplating, so templating.js loads first.
+// from root.FlexTemplating and fingerprints from root.FlexShareLink, both read at call time.
 (root => {
   'use strict';
 
@@ -17,6 +17,9 @@
   // The type menu key of the "New template…" action leaf, the first leaf of that group; it is no template, and
   // its id part cannot clash with a template id (newId makes 16 hex chars).
   const newKey = 'own:new';
+
+  // The type menu keys of the "Import…" and "Export…" action leaves after it, which open the template set dialogs.
+  const importKey = 'own:import', exportKey = 'own:export';
 
   // The type menu key of a share link's own template (page-only); it never names a stored own template because
   // parse keeps only ids of 16 lowercase hex chars (see the id check in parse).
@@ -79,17 +82,29 @@
   // Whether a value is a stored text {subject, body}: an object whose subject and body are strings.
   const isText = value => typeof value === 'object' && value !== null && isString(value.subject) && isString(value.body);
 
-  // A stored base as plain data, or null when it is malformed or names a template that does not exist: a built-in
-  // key of builtins, or the id of another kept own template than selfId (ids). The template's text stays usable
-  // without it. A stored hidden text (the base text whose change note the user hid) is kept when it is a
-  // stored text and dropped otherwise, with the base kept.
-  function readBase(base, builtins, ids, selfId) {
-    if (!isText(base)) return null;
-    const {subject, body} = base;
+  // A base as plain data, whether or not its template exists, or null when it is malformed: {key, subject, body} on a
+  // built-in template, or {id, subject, body} on an own one. A base on an own template imported from a template set
+  // that left that template out holds {id, fingerprint} instead: the fingerprint (FlexShareLink.fingerprint) of the
+  // recorded base text. A hidden text (the base text whose change note the user hid) is kept when it is a stored
+  // text and dropped otherwise, with the base kept.
+  function plainBase(base) {
+    if (typeof base !== 'object' || base === null) return null;
     const hidden = isText(base.hidden) ? {hidden: {subject: base.hidden.subject, body: base.hidden.body}} : {};
-    if (isString(base.key) && Object.hasOwn(builtins, base.key)) return {key: base.key, subject, body, ...hidden};
-    if (ids.has(base.id) && base.id !== selfId) return {id: base.id, subject, body, ...hidden};
-    return null;
+    const text = isText(base) ? {subject: base.subject, body: base.body} : undefined;
+    if (isString(base.key)) return text ? {key: base.key, ...text, ...hidden} : null;
+    if (!isId(base.id)) return null;
+    if (text) return {id: base.id, ...text, ...hidden};
+    const {fingerprint} = base;
+    return isString(fingerprint) && /^[0-9a-f]{8}$/.test(fingerprint) ? {id: base.id, fingerprint, ...hidden} : null;
+  }
+
+  // A stored base as plain data (plainBase), or null when it is malformed or names a template that does not exist: a
+  // built-in key of builtins, or the id of another kept own template than selfId (ids). The template's text stays
+  // usable without it.
+  function readBase(stored, builtins, ids, selfId) {
+    const base = plainBase(stored);
+    if (!base) return null;
+    return (isOwnBase(base) ? ids.has(base.id) && base.id !== selfId : Object.hasOwn(builtins, base.key)) ? base : null;
   }
 
   // Reads the own templates from the stored preferences value (ownTemplates); builtins are the built-in templates
@@ -220,14 +235,17 @@
   }
 
   // Whether the base of the template has changed since it was recorded and the user has not hidden that change:
-  // the base's current text (baseText) differs from the recorded base text and is not equal to base.hidden, the
-  // text the user hid the note for. False without a live base, so the note comes back when the base changes again.
+  // the base's current text (baseText) differs from the recorded base text (or from its fingerprint, when the base
+  // holds that instead) and is not equal to base.hidden, the text the user hid the note for. False without a live base, so the note comes back when the base changes again.
   function baseNoteShown(template, list, builtins) {
     const current = baseText(template, list, builtins);
     if (!current) return false;
     // Whether a text {subject, body} equals the base's current text.
     const same = text => text.subject === current.subject && text.body === current.body;
-    return !same(template.base) && !(template.base.hidden && same(template.base.hidden));
+    const {fingerprint, hidden} = template.base;
+    const unchanged = fingerprint === undefined ? same(template.base) :
+      fingerprint === root.FlexShareLink.fingerprint(current.subject, current.body);
+    return !unchanged && !(hidden && same(hidden));
   }
 
   // A new list where the own template with the id is replaced by update(template, current), current being the
@@ -240,11 +258,12 @@
   }
 
   // A new list where the own template with the id takes the current text of its base ("Use base template text"):
-  // its subject and body and its recorded base text become the base's current text, and base.hidden is dropped, as
-  // the text is no longer behind the base. A copy of the list with the template unchanged when it has no live base.
+  // its subject and body and its recorded base text (in place of a fingerprint) become the base's current text, and
+  // base.hidden is dropped, as the text is no longer behind the base. A copy of the list with the template unchanged
+  // when it has no live base.
   function takeBase(list, id, builtins) {
     return updateWithBase(list, id, builtins, (template, current) => {
-      const {hidden, ...base} = template.base;
+      const {hidden, fingerprint, ...base} = template.base;
       return {...template, ...current, base: {...base, ...current}};
     });
   }
@@ -258,7 +277,7 @@
   }
 
   root.FlexOwnTemplates = {
-    menuKey, groupId, newKey, linkKey, isOwnBase, baseMenuKey, newId, isId, sameName, sorted, parse, checkName, saveAs, overwrite, rename, remove, dependents,
+    menuKey, groupId, newKey, importKey, exportKey, linkKey, isOwnBase, baseMenuKey, newId, isId, sameName, sorted, validEntry, plainBase, parse, checkName, saveAs, overwrite, rename, remove, dependents,
     baseSource, baseText, baseNoteShown, takeBase, hideBaseNote,
   };
 })(window);

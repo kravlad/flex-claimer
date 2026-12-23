@@ -62,9 +62,21 @@ This runs, without installing npm dependencies:
   template, renaming one (over another template of the same name, whose dependents then follow the
   renamed one) and removing one (templates based on a removed one lose their base), and following
   the base: the menu key and the template it names, its current text, the base note with its
-  hidden text, and taking the base text again);
+  hidden text or the fingerprint an imported base may have in place of its text, and taking the
+  base text again);
+- the template set making tests (`template-set.test.mjs`: the ticked templates in list order, what
+  travels of a base in and outside the set, taking the saved name out of plain text, defaults,
+  comments and raw blocks while the template stays valid, the bases left out, the templates that
+  hold the saved name, and the file name);
+- the template set reading tests (`template-set-read.test.mjs`: a version 1 set kept as literal
+  text, text that is no set, sets of another version, damaged entries and bases, and a set that
+  reads back as the templates it was made of);
+- the template set import tests (`template-set-import.test.mjs`: the state of each template of a
+  set against the stored ones, the suggested names, the name checks, and the added, replaced and
+  skipped templates; `template-set-import-bases.test.mjs`: what the bases of imported templates
+  point to afterwards);
 - the template choice module tests (`template-choice.test.mjs`: the template text, trimming and
-  comparing it, and what a type menu key stands for: the share link's, the own or the built-in
+  comparing it, telling edited text from the stored one, and what a type menu key stands for: the share link's, the own or the built-in
   template and the base a template saved from it gets, none for a share link's own template).
 
 Browser checks use Python 3 and Playwright. Install Playwright in a virtual
@@ -76,11 +88,30 @@ Build the current sources before each browser run:
 
 ```sh
 node scripts/build.mjs
-python3 tests/optional-fields.browser.py
+for file in tests/*.browser.py; do python3 "$file" || break; done
 ```
 
+Each file also runs on its own (`python3 tests/optional-fields.browser.py`). They share the page setup and
+the actions in `tests/helpers/browser.py`, `export_dialog.py` and `import_dialog.py`.
+
 The browser suite loads the built HTML through a local Playwright route; it needs
-no server or external network access. Each test gets fresh browser storage. It
+no server or external network access. Each test gets fresh browser storage.
+
+The template sets have their own files:
+
+- `template-set-export.browser.py`: what the export window lists, ticks and warns about (unsaved
+  edits, a base left out, the saved name), in both languages and on a narrow screen;
+- `template-set-export-actions.browser.py`: the downloaded and the shared file, the copied text and
+  its fallback, the replaced name, and statuses that come too late;
+- `template-set-import.browser.py`: choosing, dropping and pasting a set, errors, and which of several
+  files wins;
+- `template-set-import-preview.browser.py`, `-choices`, `-problems`: the rows with their states and
+  texts, Keep both, Replace, Skip and the choice for all, and the name problems;
+- `template-set-import-apply.browser.py`, `-summary`, `-page`: what is stored, the editor and the email
+  after an import, the summary and its names, a double tap, storage failure, Russian and a narrow screen;
+- `template-set-round-trip.browser.py`: a downloaded set imported into an empty browser, twice.
+
+`optional-fields.browser.py` holds the rest. It
 checks default templates, the "My templates" group and its order, "New template…" and its dialog (the base choices and their preselection, creating from a built-in, an own or a blank base, the name rules, Cancel and Escape), the "Made from" line, "Use base template text", the base note and Hide, bases gone on load, renaming and deleting own templates (the confirmation, the templates that lose their base, the selection afterwards and manual email edits kept), live template editing (manual email edits kept, invalid text keeping the last valid email and disabling the save buttons), Discard edits, Save as a separate template and Save, the name rules and the replace question (naming the templates based on the replaced one, which then follow the new text), own templates across reloads and without browser storage, stored per-type replacements ignored and dropped, the machine view without a template using the first type's built-in template, conditions and
 comments, required field validation, custom text fields, defaults and manual
 input priority (including cleared fields), bound values of an edited email following field

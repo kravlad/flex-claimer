@@ -15,6 +15,18 @@
     return a.subject === b.subject && a.body === b.body;
   }
 
+  // A template text as the editor's fields show it: the one-line subject input drops line breaks, and the body
+  // textarea reads each line break as a line feed.
+  function shown({subject, body}) {
+    return {subject: subject.replace(/[\r\n]/g, ''), body: body.replace(/\r\n?/g, '\n')};
+  }
+
+  // Whether a text, as typed in the editor or carried by a share link, is an edit of the stored text: they differ in
+  // more than what the editor's fields do to a text they show.
+  function edited(text, stored) {
+    return !same(shown(text), shown(stored));
+  }
+
   // What a type menu key stands for, from the share link's templates by key (linkTemplates), the share link's own
   // template (linkOwn: {name, template}, undefined while the page has none), the own templates (ownTemplates) and
   // the built-in templates by key (builtins): {template, own, builtin, base, name, shared}. own is the own
@@ -35,5 +47,5 @@
     return {template: {subject: source.subject, body: source.body}, own, builtin, base, name: own && own.name, shared: false};
   }
 
-  root.FlexTemplateChoice = {trimmed, same, resolve};
+  root.FlexTemplateChoice = {trimmed, same, edited, resolve};
 })(window);

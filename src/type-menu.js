@@ -3,16 +3,11 @@
 // below its group otherwise (narrow screens). Labels built from the tree carry data-i18n, so the page's translation
 // code updates them; leaves added later through setItems do not (their labels are shown as given). A group without
 // leaves does not open. A leaf is either selectable (a radio item that sets the input) or an action (a plain menu
-// item that only calls onAction); both move, hover and activate the same way.
+// item that only calls onAction with its key); both move, hover and activate the same way. dom.js loads first.
 (root => {
   'use strict';
 
-  function element(tag, attributes = {}, text) {
-    const node = document.createElement(tag);
-    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
-    if (text !== undefined) node.textContent = text;
-    return node;
-  }
+  const {element} = root.FlexDom;
 
   // Translated labels carry data-i18n for the page's translation code; untranslated ones are shown as given.
   function labelSpan(text, translated = true) {
@@ -23,7 +18,7 @@
   // container: element to render into. input: the field holding the selected key; it gets a "change" event on
   // selection. labelId: id of the visible field label. tree: [{id?, label, items: [leaf]} | leaf], where a leaf is
   // {key, label} or an action {key, label, action: true}; a group's optional id names it for setItems.
-  // onAction(): called, without arguments, when an action leaf is activated (click, Enter or Space); the menu closes,
+  // onAction(key): called with the leaf's key when an action leaf is activated (click, Enter or Space); the menu closes,
   // and the input and the selection do not change. Returns {sync, setItems, firstKey}: firstKey is the key of the first
   // selectable leaf of the tree as built; setItems(id, items) replaces the leaves of the group with that id added
   // by an earlier setItems by items [{key, label}] with untranslated labels, after the group's leaves from the
@@ -156,7 +151,7 @@
         else openSubmenu(entry, event.detail === 0); // detail 0: activated by keyboard, so move focus into it
       } else if (entry.classList.contains('menu-action')) {
         closeMenu(true);
-        onAction();
+        onAction(entry.dataset.key);
       } else {
         select(entry.dataset.key);
       }

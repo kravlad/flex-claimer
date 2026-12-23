@@ -89,3 +89,11 @@ test('resolve for the share link key gives the link own template text and name, 
   assert.deepEqual(plain(choice), {template: {subject: 'Gate {{station}}', body: 'Shared text.'}, name: 'Gate problem', shared: true});
   for (const part of ['own', 'builtin', 'base']) assert.equal(choice[part], undefined, part);
 });
+
+test('edited compares a text with a stored one as the editor shows them, so line endings alone are no edit', () => {
+  const stored = {subject: 'Gate\r\ncode', body: 'One\r\nTwo\rThree'};
+  assert.equal(templateChoice.edited({subject: 'Gatecode', body: 'One\nTwo\nThree'}, stored), false);
+  assert.equal(templateChoice.edited(stored, stored), false);
+  assert.equal(templateChoice.edited({subject: 'Gatecode ', body: 'One\nTwo\nThree'}, stored), true);
+  assert.equal(templateChoice.edited({subject: 'Gatecode', body: 'One\nTwo'}, stored), true);
+});

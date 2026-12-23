@@ -5,17 +5,17 @@
   const {config,translations,templates} = window.FLEX_CLAIMER_DATA;
   const russian = translations.ru;
   // Issue type menu: groups sorted by name, each with its templates in file-name order, then the templates
-  // without a group, then the "My templates" group (id FlexOwnTemplates.groupId): its first leaf is the "New template…" action, the own
+  // without a group, then the "My templates" group (id FlexOwnTemplates.groupId): its first leaves are the actions (new, import, export), the own
   // templates follow through setItems. Built before the translatable text is collected below, so its labels get translated.
   const groups = new Map(), ungrouped = [];
   for (const [key,{label,group}] of Object.entries(templates)) {
     if (!group) ungrouped.push({key,label});
     else { if (!groups.has(group)) groups.set(group,[]); groups.get(group).push({key,label}); }
   }
-  const typeTree = [...[...groups].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([label,items])=>({label,items})),...ungrouped,{id:FlexOwnTemplates.groupId,label:'My templates',items:[{key:FlexOwnTemplates.newKey,label:'New template…',action:true}]}];
-  // "New template…" opens the dialog of the own template actions, which are created below, once the state and the
+  const typeTree = [...[...groups].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([label,items])=>({label,items})),...ungrouped,{id:FlexOwnTemplates.groupId,label:'My templates',items:[{key:FlexOwnTemplates.newKey,label:'New template…',action:true},{key:FlexOwnTemplates.importKey,label:'Import…',action:true},{key:FlexOwnTemplates.exportKey,label:'Export…',action:true}]}];
+  // Each action opens a dialog of the own template actions, which are created below, once the state and the
   // editor functions they need exist; onAction calls through ownTemplateActions at activation, by when it is set.
-  const typeMenu = FlexTypeMenu.create({container:$('typeMenu'),input:$('type'),labelId:'typeLabel',tree:typeTree,onAction:()=>ownTemplateActions.openNewTemplate()});
+  const typeMenu = FlexTypeMenu.create({container:$('typeMenu'),input:$('type'),labelId:'typeLabel',tree:typeTree,onAction:key=>ownTemplateActions.menuActions[key]()});
   $('type').value = typeMenu.firstKey;typeMenu.sync();
   let language = 'en';
   const staticText = [...document.querySelectorAll('[data-i18n]')].map(el=>({el,source:el.textContent}));
@@ -220,7 +220,7 @@
   // Enables or disables both save buttons: a template that fails the check cannot be saved either way.
   function setSaveEnabled(enabled){for(const id of ['saveOwnTemplate','saveAsTemplate'])$(id).disabled=!enabled;}
   // Loads the active template into the editor and the working copy and rebuilds the fields; shows the own template's (or a
-  // share link's own template's) name or the type's label and hint, hides Save, Rename and Delete unless a stored own
+  // share link's own template's) name or the type's label and hint, hides Save, Rename, Export and Delete unless a stored own
   // template is selected and shows the loaded text's check result (checkEditor): the status and the save buttons.
   function loadEditor(){
     const {template:t,own,builtin,name}=templateChoice();
@@ -228,7 +228,7 @@
     workingTemplate={subject:t.subject,body:t.body};updateFields(t);
     // A named template shows its name as typed and has no issue-type hint.
     if(name!==undefined)setPlainText('typeButtonText',name);else setUiText('typeButtonText',builtin.label);
-    setUiText('typeHint',builtin?builtin.hint:'');for(const id of ['saveOwnTemplate','renameOwnTemplate','deleteOwnTemplate'])$(id).hidden=!own;
+    setUiText('typeHint',builtin?builtin.hint:'');for(const id of ['saveOwnTemplate','renameOwnTemplate','exportOwnTemplate','deleteOwnTemplate'])$(id).hidden=!own;
     checkEditor();showBase();
   }
   // Shows, for the selected own template with a live base (FlexOwnTemplates.baseSource), the editor's "Made from" line with
@@ -471,18 +471,6 @@
     }catch(error){onError(error);return;}
     setUiText('actionStatus',successMessage);
   }
-  // Copies text with the Clipboard API, falling back to a selected hidden textarea. Resolves to false
-  // when both fail, so the caller can offer the text for manual copying.
-  async function writeClipboard(text){
-    try {
-      if(!navigator.clipboard?.writeText)throw new Error('Clipboard API unavailable');
-      await navigator.clipboard.writeText(text);return true;
-    } catch {
-      const temp=document.createElement('textarea');temp.value=text;temp.style.cssText='position:fixed;top:0;left:0;opacity:0';temp.setAttribute('readonly','');document.body.appendChild(temp);temp.select();temp.setSelectionRange(0,temp.value.length);
-      let success=false;try {success=document.execCommand('copy');}catch{}temp.remove();
-      return success;
-    }
-  }
   async function copyEmail(format='text'){
     copyMenu.open=false;copyToggle.focus();
     const message=format==='object'?'Email copied as a JSON object.':format==='line'?'Email body copied as a single-line JSON string.':'Email body copied.';
@@ -494,7 +482,7 @@
         text=JSON.stringify({to,subject:$('subject').value,body:text});
       }else if(format==='line')text=JSON.stringify(text);
       if(format!=='text')text=text.replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
-      if(!await writeClipboard(text)){
+      if(!await FlexClipboard.writeText(text)){
         if(format!=='text'){
           window.prompt(t('Copy this JSON using Ctrl/Cmd+C:'),text);
           setUiText('actionStatus','Automatic copying is unavailable. Copy the JSON from the dialog.');
@@ -555,7 +543,7 @@
   async function copyShareLink(kind){
     copyMenu.open=false;copyToggle.focus();
     const link=await draftLink(kind);
-    if(await writeClipboard(link)){setUiText('actionStatus',copiedLinks[kind].status);return;}
+    if(await FlexClipboard.writeText(link)){setUiText('actionStatus',copiedLinks[kind].status);return;}
     window.prompt(t('Copy this link using Ctrl/Cmd+C:'),link);
     setUiText('actionStatus','Automatic copying is unavailable. Copy the link from the dialog.');
   }
@@ -569,7 +557,7 @@
   // Firefox and Safari write to the clipboard only during the user's click, which is over before a shortener answers.
   // So where the browser can write a ClipboardItem, the write starts in the click with a promise of the short link
   // as its content, and rejects, copying nothing, when no short link is made. When that write fails although a short
-  // link was made, or the browser cannot write items, the link is written afterwards by writeClipboard.
+  // link was made, or the browser cannot write items, the link is written afterwards by FlexClipboard.writeText.
   async function copyShortLink(kind){
     copyMenu.open=false;copyToggle.focus();
     setUiText('actionStatus',FlexShortLink.texts.making);
@@ -585,7 +573,7 @@
       try{await navigator.clipboard.write([new ClipboardItem({'text/plain':blob})]);written=true;}catch{}
     }
     const result=await shortening;
-    if(result.ok&&!written&&!await writeClipboard(result.shortLink)){
+    if(result.ok&&!written&&!await FlexClipboard.writeText(result.shortLink)){
       window.prompt(t('Copy this link using Ctrl/Cmd+C:'),result.shortLink);
       setUiTextBy('actionStatus',()=>`${t('Automatic copying is unavailable. Copy the link from the dialog.')} ${FlexShortLink.details(result,t)}`);
       return;

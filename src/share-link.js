@@ -24,10 +24,11 @@
 
   // The sender's name never travels: before encoding, every whole-word occurrence of the trimmed name
   // becomes {{name}}; a letter or digit (any script) next to it means it is part of another word.
-  function replaceName(text, name) {
+  // Another replacement may stand in for {{name}}: anything String.replace takes, a function too.
+  function replaceName(text, name, replacement = '{{name}}') {
     return ifNamed(text, name, trimmed => {
       const escaped = trimmed.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
-      return text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'gu'), '{{name}}');
+      return text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'gu'), replacement);
     });
   }
 
