@@ -80,3 +80,9 @@ _Avoid_: shortened URL, tiny link
 **Link shortener**:
 An outside service that makes a short link.
 _Avoid_: shortener API, URL service
+
+**Template set**:
+The own templates a driver exported from their browser, as a file or as copied text, to
+import in another browser or by another driver. It carries no built-in templates, saved
+name, language or recipients.
+_Avoid_: Template file, backup, bundle
