@@ -75,3 +75,11 @@
 
 `code-review`, `review-feedback`, `code-quality`, `investigation`; for fixes `dev-workflow`,
 `git-workflow`, `tdd`, `debugging`.
+
+## Review
+
+- Branch: `feat/empty-start`
+- Fixed point: `6ec5882`
+- Reviewed commit: `bad83ba`
+- Fix decision: fix all confirmed findings (Standards S1–S5, Spec P1–P3); two rejected (R1, R2)
+- Fix commits: `95cb103`
