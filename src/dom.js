@@ -10,5 +10,15 @@
     return node;
   }
 
-  root.FlexDom = {element};
+  // Creates the row of a template with a checkbox: a div.template-row holding a label with the checkbox `box` and a
+  // span with the template's name, given the attributes nameAttributes. The caller appends the rest of the row.
+  function tickRow(box, name, nameAttributes = {}) {
+    const label = element('label', {class: 'template-tick'});
+    label.append(box, element('span', nameAttributes, name));
+    const node = element('div', {class: 'template-row'});
+    node.append(label);
+    return node;
+  }
+
+  root.FlexDom = {element, tickRow};
 })(window);

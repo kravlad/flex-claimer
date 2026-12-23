@@ -50,9 +50,8 @@
   }
 
   // Compares names as the user reads them: case is ignored, accents are not ("Late" = "late", "Cafe" ≠ "Café").
-  function compareNames(a, b) {
-    return a.localeCompare(b, undefined, {sensitivity: 'accent'});
-  }
+  // One collator for all comparisons, as localeCompare with options is slow over many names.
+  const {compare: compareNames} = new Intl.Collator(undefined, {sensitivity: 'accent'});
 
   // Whether two own template names count as the same name, so one of them must not be kept or saved beside the other.
   function sameName(a, b) {

@@ -27,6 +27,7 @@ class ProblemTests(ImportDialogTestCase):
         expect(self.row(row).locator('.error')).to_have_text(text)
 
     def has_no_problem(self, row, field):
+        """Checks that the field is neither marked invalid nor described, and its row shows no problem."""
         expect(field).not_to_have_attribute('aria-invalid', 'true')
         expect(field).to_have_accessible_description('')
         expect(self.row(row).locator('.error')).to_have_count(0)
@@ -37,6 +38,7 @@ class ProblemTests(ImportDialogTestCase):
         expect(self.page.locator('#importCounts')).to_have_text(counts)
 
     def stored_names(self):
+        """The names of the stored own templates, in stored order."""
         return [template['name'] for template in self.stored_own_templates()]
 
     def test_an_empty_too_long_or_taken_name_shows_at_its_field_and_only_the_other_rows_are_imported(self):

@@ -98,11 +98,13 @@ class ExportShareTests(ExportDialogTestCase):
         box = self.page.get_by_role('checkbox', name='Late')
 
         def pending_share():
+            """Taps "Share" and leaves the share pending."""
             self.page.evaluate('window.testHold = true; delete window.testRelease;')
             share.click()
             self.page.wait_for_function('window.testRelease !== undefined')
 
         def release():
+            """Ends the pending share and gives the page time to react."""
             self.page.evaluate('window.testHold = false; window.testRelease();')
             self.page.wait_for_timeout(100)
 

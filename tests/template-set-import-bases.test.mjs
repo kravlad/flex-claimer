@@ -4,7 +4,8 @@ import {loadScripts} from './helpers/load-scripts.mjs';
 
 // The bases of the own templates an import of a template set stores (FlexTemplateSetImport.apply).
 const {FlexTemplateSetImport: setImport, FlexOwnTemplates: ownTemplates} = loadScripts(
-  ['vendor/handlebars.min.js', 'src/templating.js', 'src/own-templates.js', 'src/share-link.js', 'src/template-set-import.js']);
+  ['vendor/handlebars.min.js', 'src/templating.js', 'src/own-templates.js', 'src/share-link.js', 'src/template-choice.js',
+    'src/template-set-import.js']);
 // The module's values come from another realm; a JSON round trip makes them comparable with deepEqual.
 const plain = value => JSON.parse(JSON.stringify(value));
 

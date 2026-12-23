@@ -73,17 +73,28 @@
     return result + withoutNameInText(source.slice(textStart), name);
   }
 
-  // The base of a template as it travels in the set of the templates with ids, or null when it has none; clean takes
-  // the saved name out of a source. Text of an own template outside the set must not leave unnoticed, so such a base
-  // keeps only its id and the fingerprint of the recorded text (cleaned first, as the receiver may get the base cleaned
-  // too). A base on a built-in template is shipped text and never changes.
-  function setBase(template, ids, clean) {
+  // The fingerprint of a recorded base as it travels: when it is the one of the current text of the base template in
+  // list, that of this text cleaned, so an unchanged base does not look changed. Else it stays as recorded.
+  function travellingFingerprint(fingerprint, list, id, cleaned) {
+    const current = list.find(template => template.id === id);
+    const print = ({subject, body}) => root.FlexShareLink.fingerprint(subject, body);
+    return current && print(current) === fingerprint ? print(cleaned(current)) : fingerprint;
+  }
+
+  // The base of a template as it travels in the set of the templates of list with ids, or null when it has none; clean
+  // takes the saved name out of a source. Text of an own template outside the set must not leave unnoticed, so such a
+  // base keeps only its id and the fingerprint of the recorded text (cleaned first, as the receiver may get the base
+  // cleaned too; so is a recorded fingerprint of its current text). A base on a built-in template is shipped text and
+  // never changes.
+  function setBase(template, list, ids, clean) {
     const base = root.FlexOwnTemplates.plainBase(template.base);
     if (!base || !root.FlexOwnTemplates.isOwnBase(base)) return base;
     const cleaned = ({subject, body}) => ({subject: clean(subject), body: clean(body)});
-    const {id, fingerprint, hidden} = base, recorded = fingerprint === undefined ? cleaned(base) : {fingerprint};
+    const {id, fingerprint, hidden} = base;
+    const recorded = fingerprint === undefined ? cleaned(base)
+      : {fingerprint: travellingFingerprint(fingerprint, list, id, cleaned)};
     if (ids.has(id)) return {id, ...recorded, ...(hidden && {hidden: cleaned(hidden)})};
-    return {id, fingerprint: fingerprint ?? root.FlexShareLink.fingerprint(recorded.subject, recorded.body)};
+    return {id, fingerprint: recorded.fingerprint ?? root.FlexShareLink.fingerprint(recorded.subject, recorded.body)};
   }
 
   // The JSON text of the set of the own templates of list whose id is in ids (a Set), in list order.
@@ -92,7 +103,7 @@
   function make(list, ids, {replaceName = ''} = {}) {
     const clean = text => withoutName(text, replaceName);
     const templates = list.filter(({id}) => ids.has(id)).map(template => {
-      const {id, name, subject, body} = template, base = setBase(template, ids, clean);
+      const {id, name, subject, body} = template, base = setBase(template, list, ids, clean);
       return {id, name, subject: clean(subject), body: clean(body), ...(base && {base})};
     });
     return JSON.stringify({format, version, templates});
@@ -109,8 +120,8 @@
 
   // The texts {subject, body} of the driver's own that leave with a template in the set of ids: its own and, for a base
   // on an own template in the set, the recorded and the hidden base text.
-  function travellingTexts(template, ids) {
-    const base = setBase(template, ids, text => text);
+  function travellingTexts(template, list, ids) {
+    const base = setBase(template, list, ids, text => text);
     if (!base || !root.FlexOwnTemplates.isOwnBase(base)) return [template];
     return [template, base, base.hidden].filter(text => text?.subject !== undefined);
   }
@@ -125,7 +136,8 @@
   // as a whole word in the name or in a text that travels with them. None for a blank name.
   function namedTemplates(list, ids, name = '') {
     return root.FlexOwnTemplates.sorted(list).filter(template => ids.has(template.id) && (hasName(template.name, name) ||
-      travellingTexts(template, ids).some(({subject, body}) => sourceHasName(subject, name) || sourceHasName(body, name))));
+      travellingTexts(template, list, ids).some(({subject, body}) =>
+        sourceHasName(subject, name) || sourceHasName(body, name))));
   }
 
   // The name of the file of a set made at date (a Date), by the driver's local calendar.

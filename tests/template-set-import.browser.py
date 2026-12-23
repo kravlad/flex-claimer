@@ -95,6 +95,7 @@ class SourceTests(ImportDialogTestCase):
                 expect(dialog).not_to_have_class(re.compile('drop-target'))
 
     def is_clean_at_the_source_step(self):
+        """Checks that the dialog shows its source step with nothing left from before."""
         expect(self.page.locator('#importSource')).to_be_visible()
         expect(self.page.locator('#importRead')).to_be_visible()
         for hidden in ('#importPreview', '#importConfirm', '#importSummary', '#importClose', '#importBack'):

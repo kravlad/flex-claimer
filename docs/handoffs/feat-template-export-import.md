@@ -46,6 +46,7 @@ Made on the way:
 - import: a Replace row shows a name field only when its name cannot be taken, so that the driver can change it in the row;
 - import: the switch for all matching rows changes the choices, not the ticks, and shows only with two or more such rows;
 - import: a file dropped on the preview or the summary is ignored; of several dropped files the first is read;
+- import: "Choose another set" in the preview leads back to the source step, and the window is outlined while a file is dragged over it;
 - import: a storage failure is told in the summary; the second click of a double tap on Import does not reach the summary's buttons.
 
 ## Problems found, risks, what to check

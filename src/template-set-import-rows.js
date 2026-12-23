@@ -1,10 +1,11 @@
 // The preview rows of the import dialog of template sets: one element per row of FlexTemplateSetImport.match, with
 // the driver's controls and the notes at them. create takes the page's t and format, through which every text passes,
-// and the longest own template name; names and texts of templates show as typed. dom.js loads first.
+// and the longest own template name; names and texts of templates show as typed. The name a row's field holds comes
+// from root.FlexTemplateSetImport.shownName, read at call time. dom.js loads first.
 (root => {
   'use strict';
 
-  const {element} = root.FlexDom;
+  const {element, tickRow} = root.FlexDom;
 
   // Returns {build}, which makes the view of a row with the deps (see the header comment).
   function create({t, format, nameMaxLength}) {
@@ -52,7 +53,8 @@
     // undefined); names are kept per action, as a name for a copy is none for the replaced template. A replacing row
     // asks for no name until reveal, for a name it cannot take as it is, and then keeps the field, so it does not
     // vanish as the driver types. Its label names the row's template (element nameId).
-    function nameField({entry, state, copyName}, index, nameId) {
+    function nameField(row, index, nameId) {
+      const {state} = row;
       const input = element('input', {id: `importNewName${index}`, autocomplete: 'off',
         'aria-labelledby': `importNewNameLabel${index} ${nameId}`});
       const node = field(t('Name'), input);
@@ -73,7 +75,7 @@
         },
         show(next) {
           action = next;
-          input.value = typed[action] ?? (state === 'match' && action === 'both' ? copyName : entry.name);
+          input.value = root.FlexTemplateSetImport.shownName(row, {action, name: typed[action]});
           place();
         },
       };
@@ -109,14 +111,12 @@
     // drops unsaved edits. Only a matching row has action and choose, which read and set what to do with it.
     function build(row, index) {
       const {entry, state} = row, importable = state === 'new' || state === 'match';
-      const node = element('div', {class: 'template-row'});
       const tick = element('input', {type: 'checkbox', id: `importTick${index}`});
       tick.checked = importable;
       tick.disabled = !importable;
-      const label = element('label', {class: 'template-tick'});
       const nameId = `importRowName${index}`;
-      label.append(tick, element('span', {id: nameId}, entry.name ?? t('Damaged template')));
-      node.append(label, element('p', {class: 'template-state'}, stateText(row)));
+      const node = tickRow(tick, entry.name ?? t('Damaged template'), {id: nameId});
+      node.append(element('p', {class: 'template-state'}, stateText(row)));
       const select = state === 'match' ? actionSelect(index) : undefined;
       if (select) node.append(field(format(t('What to do with “{name}”'), {name: row.mine.name}), select));
       const name = importable ? nameField(row, index, nameId) : undefined;

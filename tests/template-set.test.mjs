@@ -71,6 +71,27 @@ test('make replaces the name in both texts of a base in the set and before the f
   assert.deepEqual(made(list, [firstId], {replaceName: 'Ivan'})[0].base, {id: secondId, fingerprint: 'ac944f56'});
 });
 
+test('a fingerprint of the current text of a base in the list is the one of that text without the name', () => {
+  // FNV-1a of "Hi\nI am Ivan" and of "Hi\nI am {{name}}", computed outside the page's code.
+  const base = {id: secondId, fingerprint: '0defb491'};
+  const list = [own(firstId, 'Late', base), own(secondId, 'Gate', undefined, 'Hi', 'I am Ivan')];
+  assert.deepEqual(made(list, [firstId, secondId], {replaceName: 'Ivan'})[0].base, {id: secondId, fingerprint: 'ac944f56'});
+});
+
+test('a fingerprint that is not the one of the current text of its base stays, as the base has changed since', () => {
+  const base = {id: secondId, fingerprint: '89abcdef'};
+  const list = [own(firstId, 'Late', base), own(secondId, 'Gate', undefined, 'Hi', 'I am Ivan')];
+  assert.deepEqual(made(list, [firstId, secondId], {replaceName: 'Ivan'})[0].base, {id: secondId, fingerprint: '89abcdef'});
+});
+
+test('a fingerprint of the current text of a base outside the set is the one of that text without the name', () => {
+  const base = {id: secondId, fingerprint: '0defb491'};
+  const list = [own(firstId, 'Late', base), own(secondId, 'Gate', undefined, 'Hi', 'I am Ivan')];
+  const json = templateSet.make(list, new Set([firstId]), {replaceName: 'Ivan'});
+  assert.deepEqual(JSON.parse(json).templates[0].base, {id: secondId, fingerprint: 'ac944f56'});
+  assert.doesNotMatch(json, /I am/);
+});
+
 test('make never changes a base on a built-in template, as its text ships with the page', () => {
   const base = {key: 'late', ...text('Ivan', 'Ivan'), hidden: text('Ivan', 'Ivan')};
   assert.deepEqual(made([own(firstId, 'Late', base)], [firstId], {replaceName: 'Ivan'})[0].base, base);

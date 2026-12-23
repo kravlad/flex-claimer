@@ -26,10 +26,7 @@ class ImportDialogTestCase(BrowserTestCase):
 
     def open_import(self):
         """Opens the dialog with "Import…" of the type menu."""
-        self.page.locator('#typeButton').click()
-        group = self.page.locator('#typeMenuList > li > .menu-group').last
-        group.focus()
-        group.press('ArrowRight')
+        self.open_my_templates_menu()
         self.page.locator('[data-key="own:import"]').press('Enter')
         expect(self.page.locator('#importDialog')).to_be_visible()
 
@@ -61,7 +58,9 @@ class ImportDialogTestCase(BrowserTestCase):
         session.detach()
 
     def rows(self):
+        """The rows of the preview, in the order shown."""
         return self.page.locator('#importList .template-row')
 
     def row(self, index):
+        """The row of the preview at the index."""
         return self.rows().nth(index)

@@ -112,12 +112,16 @@ class BrowserTestCase(unittest.TestCase):
         """The own templates stored in the page's preferences."""
         return json.loads(self.storage(page or self.page)[STORAGE_KEY])['ownTemplates']
 
-    def open_new_template(self, how='Enter'):
-        """Opens the "New template…" dialog from the type menu, activating the item by the given key or by a click."""
+    def open_my_templates_menu(self):
+        """Opens the type menu and in it the "My templates" submenu, with the keyboard."""
         self.page.locator('#typeButton').click()
         group = self.page.locator('#typeMenuList > li > .menu-group').last
         group.focus()
         group.press('ArrowRight')
+
+    def open_new_template(self, how='Enter'):
+        """Opens the "New template…" dialog from the type menu, activating the item by the given key or by a click."""
+        self.open_my_templates_menu()
         item = self.page.locator('[data-key="own:new"]')
         if how == 'click':
             item.click()

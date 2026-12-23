@@ -3,7 +3,8 @@ import test from 'node:test';
 import {loadScripts} from './helpers/load-scripts.mjs';
 
 const {FlexTemplateSetImport: setImport, FlexOwnTemplates: ownTemplates} = loadScripts(
-  ['vendor/handlebars.min.js', 'src/templating.js', 'src/own-templates.js', 'src/share-link.js', 'src/template-set-import.js']);
+  ['vendor/handlebars.min.js', 'src/templating.js', 'src/own-templates.js', 'src/share-link.js', 'src/template-choice.js',
+    'src/template-set-import.js']);
 // The module's values come from another realm; a JSON round trip makes them comparable with deepEqual.
 const plain = value => JSON.parse(JSON.stringify(value));
 
@@ -61,6 +62,24 @@ test('match: a copy name takes the first number free among own names, names of t
   assert.deepEqual(plain(match(entries, list)).map(({copyName}) => copyName ?? null), ['Late (4)', null, 'LATE (5)', null]);
 });
 
+test('match: hundreds of entries with the name of an own template get their copy names in a short time', () => {
+  const entries = Array.from({length: 200}, (_, index) => template(index + 2, 'Late', `New text ${index}`));
+  const started = performance.now();
+  const rows = match(entries, [template(1, 'Late')]);
+  const elapsed = performance.now() - started;
+  assert.deepEqual(rows.map(({copyName}) => copyName), entries.map((_, index) => `Late (${index + 2})`));
+  assert.ok(elapsed < 3000, `match took ${Math.round(elapsed)} ms`);
+});
+
+test('match: hundreds of entries that each have the name of another own template get their copy names in a short time', () => {
+  const list = Array.from({length: 400}, (_, index) => template(index + 1, `Late ${index}`));
+  const started = performance.now();
+  const rows = match(list.map(own => ({...own, body: 'New text'})), list);
+  const elapsed = performance.now() - started;
+  assert.deepEqual(rows.map(({copyName}) => copyName), list.map(({name}) => `${name} (2)`));
+  assert.ok(elapsed < 1500, `match took ${Math.round(elapsed)} ms`);
+});
+
 test('match: a numbered copy name is shortened by whole characters to the maximum length, keeping the number', () => {
   const family = '👨‍👩‍👧';
   // [the taken name, its copy name], with the maximum of 20 characters
@@ -103,6 +122,17 @@ test('check: the name is the typed one as typed, or the copy name for Keep both,
     [{damaged: true, name: 'Bad'}, both, 'Bad'], [{damaged: true}, both, undefined],
   ]) {
     assert.equal(name(entry, choice), expected, JSON.stringify([entry, choice]));
+  }
+});
+
+test('shownName: what the driver typed for the action, or else the copy name for Keep both or the entry name', () => {
+  const [matching] = match([template(1, 'Late', 'New text')], [template(1, 'Late')]);
+  const [fresh] = match([template(3, 'New')], []);
+  for (const [row, choice, expected] of [
+    [matching, both, 'Late (2)'], [matching, replace, 'Late'], [matching, {...replace, name: ''}, ''],
+    [matching, {...both, name: ' Mine '}, ' Mine '], [fresh, both, 'New'],
+  ]) {
+    assert.equal(setImport.shownName(row, choice), expected, JSON.stringify([row.state, choice]));
   }
 });
 

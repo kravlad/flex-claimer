@@ -15,6 +15,7 @@ class SummaryTests(ImportDialogTestCase):
         expect(self.page.locator('#importSummary')).to_be_visible()
 
     def names(self):
+        """The buttons of the summary that name the imported templates."""
         return self.page.locator('#importedList').get_by_role('button')
 
     def test_the_summary_counts_the_rows_and_names_the_imported_templates_as_typed(self):

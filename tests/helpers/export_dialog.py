@@ -9,10 +9,7 @@ class ExportDialogTestCase(BrowserTestCase):
 
     def open_export(self):
         """Opens the export dialog with "Export…" in "My templates"."""
-        self.page.locator('#typeButton').click()
-        group = self.page.locator('#typeMenuList > li > .menu-group').last
-        group.focus()
-        group.press('ArrowRight')
+        self.open_my_templates_menu()
         self.page.locator('[data-key="own:export"]').press('Enter')
 
     def seed_own_templates_of(self, name, *templates):

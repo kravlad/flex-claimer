@@ -62,8 +62,10 @@ This runs, without installing npm dependencies:
   template, renaming one (over another template of the same name, whose dependents then follow the
   renamed one) and removing one (templates based on a removed one lose their base), and following
   the base: the menu key and the template it names, its current text, the base note with its
-  hidden text or the fingerprint an imported base may have in place of its text, and taking the
-  base text again);
+  hidden text, and taking the base text again);
+- the own templates fingerprint tests (`own-templates-fingerprint.test.mjs`: a base that holds a
+  fingerprint in place of its text, as an imported base may: reading it, dropping a damaged one, the
+  base note, and taking the base text again or hiding the note);
 - the template set making tests (`template-set.test.mjs`: the ticked templates in list order, what
   travels of a base in and outside the set, taking the saved name out of plain text, defaults,
   comments and raw blocks while the template stays valid, the bases left out, the templates that

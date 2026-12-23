@@ -18,17 +18,14 @@
   // Wires the dialog on the page's elements with the deps above and returns {open}. Call it once.
   function create({preferences, hasUnsavedEdits, t, format, setUiText, setPlainText}) {
     const $ = id => document.getElementById(id);
-    const {element} = root.FlexDom;
+    const {element, tickRow} = root.FlexDom;
 
     // One row of the list: a checkbox labelled with the template's name, shown as typed, ticked when ticked is true.
     // A template with unsaved edits gets a note that they do not go into the set.
     function row(own, ticked) {
       const box = element('input', {type: 'checkbox', value: own.id});
       box.checked = ticked;
-      const label = element('label', {class: 'template-tick'});
-      label.append(box, element('span', {}, own.name));
-      const node = element('div', {class: 'template-row'});
-      node.append(label);
+      const node = tickRow(box, own.name);
       if (hasUnsavedEdits(own)) node.append(element('p', {class: 'template-state'}, t('Unsaved edits: the saved text goes into the set.')));
       return node;
     }

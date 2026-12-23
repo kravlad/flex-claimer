@@ -1,6 +1,7 @@
 // Import of a template set: how the entries of a set relate to the own templates of the driver (match), what the
 // driver's choices in the preview lead to (check), and the new list of own templates (apply). Pure data in and out:
-// the entries come from root.FlexTemplateSet.read, and the name rules from root.FlexOwnTemplates, read at call time.
+// the entries come from root.FlexTemplateSet.read, the name rules from root.FlexOwnTemplates and the comparison of
+// two template texts from root.FlexTemplateChoice, both read at call time.
 (root => {
   'use strict';
 
@@ -18,20 +19,33 @@
   // Keep both: free among the own templates, the entries and the copy names of the rows before.
   function match(entries, list, {maxLength}) {
     const {sameName} = root.FlexOwnTemplates;
-    // The copy names given to the entries before the current one.
-    const given = [];
-    // A free name for the copy of the entry that Keep both adds: its own, or else the first free one with a number.
+    // The names a copy cannot take: those of the own templates and the entries, then each copy name given.
+    const taken = [...list, ...entries.filter(({name}) => name)].map(({name}) => name);
+    const isTaken = free => taken.some(name => sameName(name, free));
+    // The names that needed a number, as {samples, number}: every number below number is taken for them. samples is the
+    // name with one number of every length, as names alike with a number can differ without one (they are cut to fit).
+    const tried = [];
+    // The first free name with a number for a copy of a template with the name. It goes on from the number the last
+    // copy of such a name got, so that many equal names stay fast.
+    const freeNumbered = name => {
+      const samples = [2, 10, 100, 1000].map(number => numbered(name, number, maxLength));
+      let last = tried.find(other => other.samples.every((sample, index) => sameName(sample, samples[index])));
+      if (!last) tried.push(last = {samples, number: 2});
+      while (isTaken(numbered(name, last.number, maxLength))) last.number++;
+      return numbered(name, last.number, maxLength);
+    };
+    // A free name for the copy of the entry that Keep both adds: its own, or else one with a number.
     const copyName = entry => {
-      const names = [...list, ...entries.filter(other => other !== entry && other.name)].map(({name}) => name).concat(given);
-      let free = entry.name;
-      for (let number = 2; names.some(name => sameName(name, free)); number++) free = numbered(entry.name, number, maxLength);
-      given.push(free);
+      // The entry's own name is in taken once; only another one with it counts.
+      const alone = taken.filter(name => sameName(name, entry.name)).length === 1;
+      const free = alone ? entry.name : freeNumbered(entry.name);
+      taken.push(free);
       return free;
     };
     return entries.map(entry => {
       if (entry.damaged) return {entry, state: 'damaged'};
       const named = list.find(template => sameName(template.name, entry.name));
-      if (named && named.subject === entry.subject && named.body === entry.body) return {entry, state: 'there', mine: named};
+      if (named && root.FlexTemplateChoice.same(named, entry)) return {entry, state: 'there', mine: named};
       const mine = list.find(template => template.id === entry.id) ?? named;
       return mine ? {entry, state: 'match', mine, copyName: copyName(entry)} : {entry, state: 'new'};
     });
@@ -42,8 +56,8 @@
     return ticked && (state === 'new' || (state === 'match' && (action === 'both' || action === 'replace')));
   }
 
-  // The name the row shows: what the driver typed, as typed, or else the copy name for Keep both and the name of the
-  // entry otherwise; undefined for a damaged entry without a name.
+  // The name the row shows, here and in the preview (FlexTemplateSetImportRows): what the driver typed, as typed, or
+  // else the copy name for Keep both and the name of the entry otherwise; undefined for a damaged entry without a name.
   function shownName({entry, state, copyName}, {action, name}) {
     return name ?? (state === 'match' && action === 'both' ? copyName : entry.name);
   }
@@ -149,5 +163,5 @@
     };
   }
 
-  root.FlexTemplateSetImport = {match, check, apply};
+  root.FlexTemplateSetImport = {match, check, apply, shownName};
 })(window);
