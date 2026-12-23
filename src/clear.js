@@ -13,6 +13,8 @@
 //   recipientGroup                the "To" rows of the form (see recipients.js)
 //   clearLinkNotice()             drops what the page tells about an opened share link
 //   cancelCopies()                drops the link copies in progress (see link-copying.js)
+//   resetTranslation()            closes the email translation, ends the details translation and drops the original
+//                                 text and the messages of both (see translation-controls.js)
 //   loadEditor()                  loads the selected template into the editor and lays the fields out
 //   render()                      builds a new email, drops the messages and writes the draft to the address
 // t is called under this name, so the UI text check (scripts/ui-strings.mjs) finds its literal.
@@ -22,7 +24,7 @@
 
   // Wires the button with deps (see the header comment) and returns {update}. Call it once, after the button exists.
   function create({t, hasDraft, emailEdited, templateChoice, linkTemplates, editorText, showOwnTemplates,
-    blockFields, recipientGroup, clearLinkNotice, cancelCopies, loadEditor, render}) {
+    blockFields, recipientGroup, clearLinkNotice, cancelCopies, resetTranslation, loadEditor, render}) {
     // The element with the id.
     const $ = id => document.getElementById(id);
 
@@ -57,6 +59,7 @@
     // button (through update), so the focus moves to the issue type.
     function reset() {
       cancelCopies();
+      resetTranslation();
       $('type').value = '';
       linkTemplates.clear();
       showOwnTemplates();

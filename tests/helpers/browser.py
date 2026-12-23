@@ -12,6 +12,8 @@ URL = 'http://flex-claimer.test/'
 STORAGE_KEY = 'flex-claimer.preferences.v1'
 # The link shorteners the page may ask; no test may reach the real ones (see watch_network).
 SHORTENER_HOSTS = ('spoo.me', 'is.gd', 'v.gd')
+# The site the Google Translate links open; no test may reach the real one either.
+TRANSLATE_HOST = 'translate.google.com'
 
 
 def accept_dialog(dialog):
@@ -64,9 +66,10 @@ class BrowserTestCase(unittest.TestCase):
 
     def watch_network(self, page):
         """Records each request the page makes outside the served page, and aborts every request to a link shortener
-        that a test has not answered itself, so a test that forgets its own route fails instead of calling the service.
+        or to Google Translate that a test has not answered itself, so a test that forgets its own route fails instead
+        of calling the service.
         The abort is a route of the page's context; a route of the page, such as FakeShorteners installs, is used first."""
-        for host in SHORTENER_HOSTS:
+        for host in (*SHORTENER_HOSTS, TRANSLATE_HOST):
             page.context.route(f'https://{host}/**', lambda route: route.abort())
         page.on('request', lambda request: request.url.startswith('http') and not request.url.startswith(URL)
                 and self.outside_requests.append((request.method, request.url)))

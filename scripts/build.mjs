@@ -17,6 +17,10 @@
 //     lifetimeDays      days a short link lives where the shortener supports a lifetime (a positive whole number)
 //     shorteners        the shorteners in the order they are asked, each with `name` (shown to the driver),
 //                       `api` ("spoo" or "isgd") and `url` (the address of its API)
+//   translation — translation of the email and the details (see src/translation.js):
+//     languages         the codes of the translation languages offered: those of the browser's Translator API by
+//                       Chrome's documentation (https://developer.chrome.com/docs/ai/translator-api), without English
+//     defaultLanguage   the code, from `languages`, used until the driver chooses one
 //   ownTemplates.nameMaxLength — the longest own template name (a positive integer, in characters as the user
 //     sees them, i.e. grapheme clusters as characterCount in src/own-templates.js counts them, after trimming); a
 //     longer name is not saved.
@@ -55,7 +59,7 @@ const emailTextKeys = ['overnight', 'endingAt', 'startingAt', 'stationLabel', 'd
 // and short link texts can be checked for translations.
 const context = vm.createContext({URL});
 context.window = context;
-for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/email-model-format.js', 'src/email-model.js', 'src/own-templates.js', 'src/share-link.js', 'src/short-link.js']) {
+for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/email-model-format.js', 'src/email-model.js', 'src/own-templates.js', 'src/share-link.js', 'src/short-link.js', 'src/translation.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, {filename: file});
 }
 const {check} = context.FlexTemplating;
@@ -82,6 +86,7 @@ function checkConfig(config) {
     if (typeof config.emailText?.[key] !== 'string' || !config.emailText[key]) errors.push(`config.json: emailText.${key} must be a non-empty string`);
   }
   errors.push(...context.FlexShortLink.checkConfig(config.shortLinks));
+  errors.push(...context.FlexTranslation.checkConfig(config.translation));
   if (!Number.isInteger(config.ownTemplates?.nameMaxLength) || config.ownTemplates.nameMaxLength < 1) errors.push('config.json: ownTemplates.nameMaxLength must be a positive integer');
 }
 

@@ -1,5 +1,10 @@
 """The test case that the browser test files of the empty start share."""
+import time
+
 from helpers.browser import URL, BrowserTestCase
+
+# The seconds address_state() waits for a draft that meets its condition.
+ADDRESS_STATE_TIMEOUT = 5
 
 
 class EmptyStartTestCase(BrowserTestCase):
@@ -20,13 +25,22 @@ class EmptyStartTestCase(BrowserTestCase):
         return self.page.locator('#subject').input_value(), self.page.locator('#body').input_value()
 
     def address_state(self, condition='state => true'):
-        """The decoded state of the draft in the address, once the address holds one that meets the condition."""
-        found = self.page.wait_for_function('''async condition => {
-          if (location.hash.length < 2) return null;
-          const {state} = await FlexShareLink.decode(location.hash.slice(1));
-          return eval(condition)(state) ? state : null;
-        }''', arg=condition)
-        return found.json_value()
+        """The decoded state of the draft in the address, once the address holds one that meets the condition, the
+        source of a JavaScript function of the state; fails when none does within ADDRESS_STATE_TIMEOUT."""
+        deadline = time.monotonic() + ADDRESS_STATE_TIMEOUT
+        # Polled from here because wait_for_function does not await an async predicate: its promise counts as true,
+        # so the first call would end the wait. evaluate() awaits it.
+        while True:
+            state = self.page.evaluate('''async condition => {
+              if (location.hash.length < 2) return null;
+              const {state} = await FlexShareLink.decode(location.hash.slice(1));
+              return eval(condition)(state) ? state : null;
+            }''', condition)
+            if state is not None:
+                return state
+            if time.monotonic() >= deadline:
+                self.fail(f'No draft in the address met the condition {condition!r} within {ADDRESS_STATE_TIMEOUT} s')
+            self.page.wait_for_timeout(50)
 
     def assert_no_template(self):
         """Asserts that the page shows that no template is chosen, and nothing that needs one."""

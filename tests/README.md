@@ -85,7 +85,15 @@ This runs, without installing npm dependencies:
 - the template choice module tests (`template-choice.test.mjs`: the template text, trimming and
   comparing it, telling edited text from the stored one, and what a type menu key stands for: the share link's, the own or the built-in
   template and the base a template saved from it gets, none for a share link's own template, and
-  nothing at all for the empty key of no chosen template).
+  nothing at all for the empty key of no chosen template);
+- the translation module tests (`translation.test.mjs`, loading `src/translation.js`: the Google Translate
+  link (escaping, the Chinese codes, the name dropped as a whole word), the translation language and its
+  default, the text of an email, the check of the `translation` section of `config.json`, and the calls to a
+  fake Translator API: support, readiness without a download, creation and download progress, and
+  translating line by line, with aborts and failures);
+- the preferences module tests (`preferences.test.mjs`, loading `src/preferences.js`: what is read from
+  storage, damaged values, wrong types and storage that throws, and a translation language that the config
+  does not list).
 
 Browser checks use Python 3 and Playwright. Install Playwright in a virtual
 environment (`python -m pip install playwright`) and provide Chromium: the runner
@@ -101,7 +109,8 @@ for file in tests/*.browser.py; do python3 "$file" || break; done
 
 Each file also runs on its own (`python3 tests/optional-fields.browser.py`). They share the page setup and
 the actions in `tests/helpers/browser.py` (also the fake clipboards and the copy menu), `empty_start.py`,
-`export_dialog.py`, `import_dialog.py` and `shorteners.py` (the fake link shorteners).
+`export_dialog.py`, `import_dialog.py`, `shorteners.py` (the fake link shorteners), `translator.py` (the
+fake Translator API of the browser), `email_translation.py` and `details_translation.py`.
 
 The browser suite loads the built HTML through a local Playwright route; it needs
 no server or external network access. Each test gets fresh browser storage.
@@ -145,6 +154,24 @@ The template sets have their own files:
 - `template-set-import-apply.browser.py`, `-summary`, `-page`: what is stored, the editor and the email
   after an import, the summary and its names, a double tap, storage failure, Russian and a narrow screen;
 - `template-set-round-trip.browser.py`: a downloaded set imported into an empty browser, twice.
+
+The translation has its own files. No test reaches the real translator or Google: the Translator API is a
+fake, and a request to `translate.google.com` that a test does not answer itself is aborted:
+
+- `translation-language.browser.py`: the language picker: what it offers and names in both interface
+  languages, the stored choice and its fallback, share links and the machine view without it, and every width;
+- `translation-links.browser.py`: what the Google Translate links of the email and the details hand over
+  (without the name), when they are inactive, what they follow, the new tab they open (no Referer, no
+  opener), and Russian on a narrow screen;
+- `translation-email.browser.py`: the read-only email translation: showing and closing it, a browser without
+  the API, how it follows the email after a pause, late answers, "Clear", a reload, that it never leaves
+  the page, and Russian on a narrow screen;
+- `translation-email-download.browser.py`: its failures, the download progress, a tap or an edit while it is
+  made, and a change of the translation language;
+- `translation-details.browser.py`: "Translate to English" and "Restore original text", what stops a
+  translation, "Clear", an edited email, and that the original text stays out of the link and the storage;
+- `translation-details-download.browser.py`: its failures, the download progress, both translations at the
+  same time, and Russian on a narrow screen.
 
 `optional-fields.browser.py` holds the rest. It
 checks default templates, the "My templates" group and its order, "New template…" and its dialog (the base choices and their preselection, creating from a built-in, an own or a blank base, the name rules, Cancel and Escape), the "Made from" line, "Use base template text", the base note and Hide, bases gone on load, renaming and deleting own templates (the confirmation, the templates that lose their base, the selection afterwards and manual email edits kept), live template editing (manual email edits kept, invalid text keeping the last valid email and disabling the save buttons), Discard edits, Save as a separate template and Save, the name rules and the replace question (naming the templates based on the replaced one, which then follow the new text), own templates across reloads and without browser storage, stored per-type replacements ignored and dropped, the machine view of a link without a template (no required fields checked, the email compared with no template), conditions and

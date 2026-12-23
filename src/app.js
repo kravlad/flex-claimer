@@ -48,25 +48,14 @@
     for(const {el,attribute,source} of translatedAttributes)el.setAttribute(attribute,t(source));
     // A text whose element is gone (a custom field that Clear removed) is forgotten.
     for(const [id,produce] of dynamicText)if($(id))$(id).textContent=produce();else dynamicText.delete(id);
-    linkOpening.showNotice();
+    linkOpening.showNotice();translationControls.showLanguages();
   }
   const defaults = templates;
   const emailText = config.emailText;
   // Stored per-type replacements of built-in templates (a `templates` key) are not read, so the next save drops them.
-  // ownTemplates: the own templates (see own-templates.js), read once and written back by savePreferences.
-  let preferences = {ownTemplates:[]};
-  try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-    if (saved && typeof saved === 'object') {
-      preferences.ownTemplates=FlexOwnTemplates.parse(saved.ownTemplates,defaults);
-      if(typeof saved.name === 'string')preferences.name=saved.name;
-      if(saved.language==='en'||saved.language==='ru')preferences.language=saved.language;
-      if(saved.addresses&&typeof saved.addresses==='object'){
-        preferences.addresses={};
-        if(typeof saved.addresses.custom==='string')preferences.addresses.custom=saved.addresses.custom.slice(0,254);
-      }
-    }
-  } catch {}
+  // ownTemplates: the own templates (see own-templates.js), read once (see preferences.js) and written back by savePreferences.
+  // translationLanguage: only once the driver has chosen one (see FlexTranslation.language).
+  const preferences=FlexPreferences.read(STORAGE_KEY,{builtins:defaults,translationConfig:config.translation});
   // The name saved in this browser, which fills {{name}} in an opened link, or '' without one.
   const savedName=()=>preferences.name||'';
   // ?view=json or ?view=text shows the machine view of an agent link instead of the form; the form is not wired then.
@@ -115,12 +104,12 @@
     $('draftBadge').hidden=!workingTemplate&&!email.edited;
     $('resetEdits').hidden=!workingTemplate||!email.edited;
   }
-  // Shows the email's subject and body, and the badge and "Update from template" next to it for its state.
+  // Shows the email's subject and body, the badge and "Update from template" next to it for its state, and its links.
   function showDraft(){
     const {subject,body}=email.text();
     $('subject').value=subject;
     $('body').value=body;
-    showDraftState();
+    showDraftState();translationControls.update();
   }
   // Builds a new email without manual edits: from the working template and the field inputs, so every value is bound, or an
   // empty one while no template is chosen.
@@ -138,10 +127,11 @@
     else setUiText('pendingText',template?'The template has changed. Update the email to use it. This will replace your manual edits.':'The block details have changed. Update the email to use them. This will replace your manual edits.');
   }
   // Shows the notice that offers "Update from template" and keeps sending until then. cause is PendingCause.template or
-  // PendingCause.details; an open template notice stays, as a template change wins over a details change.
+  // PendingCause.details; an open template notice stays, as a template change wins over a details change. The email
+  // stays as it is, but the fields may have changed, so the translation links are brought up to date.
   function showPending(cause){
     if(pending!==PendingCause.template)pending=cause;
-    $('pendingNotice').hidden=false;setPendingText(false);
+    $('pendingNotice').hidden=false;setPendingText(false);translationControls.update();
   }
   // The email's bound values follow the field inputs and the email is shown.
   function followFields(){email.follow(blockFields.values());showDraft();}
@@ -302,12 +292,12 @@
   let shareSequence=0,linkOpened=false;
   // Whether the page holds a draft: anything that differs from the empty start.
   function hasDraft(){return !!workingTemplate||email.edited||blockFields.entered()||recipientGroup.changed();}
-  // Runs after every change of the draft: shows or hides "Clear" and puts the draft into the address fragment without
-  // adding a history entry, or removes the fragment while there is no draft. Encoding is async, so only the newest call writes: an older, slower encode never replaces a
-  // newer link. Nothing is written before the link the page was opened with has been processed, so loading never
-  // overwrites it.
+  // Runs after every change of the draft: shows or hides "Clear", updates the translation links and on-page translations and
+  // puts the draft into the address fragment without adding a history entry, or removes the fragment while there is no draft.
+  // Encoding is async, so only the newest call writes: an older, slower encode never replaces a newer link. Nothing is written
+  // before the link the page was opened with has been processed, so loading never overwrites it.
   async function writeShareLink(){
-    clearButton.update();
+    clearButton.update();translationControls.update();
     if(!linkOpened)return;
     const sequence=++shareSequence,fragment=hasDraft()?'#'+await FlexShareLink.encode(shareState()):'';
     if(sequence===shareSequence)history.replaceState(history.state,'',location.pathname+location.search+fragment);
@@ -335,7 +325,12 @@
   // The "Clear" button of the "Issue and block" card (see clear.js).
   const clearButton=FlexClear.create({
     t,hasDraft,emailEdited:()=>email.edited,templateChoice,linkTemplates,editorText,showOwnTemplates,
-    blockFields,recipientGroup,clearLinkNotice:linkOpening.clearNotice,cancelCopies:linkCopying.cancel,loadEditor,render,
+    blockFields,recipientGroup,clearLinkNotice:linkOpening.clearNotice,cancelCopies:linkCopying.cancel,
+    resetTranslation:()=>translationControls.reset(),loadEditor,render,
+  });
+  // The translation language picker, the Google Translate links and both on-page translations (see translation-controls.js).
+  const translationControls=FlexTranslationControls.create({
+    config:config.translation,preferences,savePreferences,interfaceLanguage:()=>language,t,format,setUiText,setUiTextBy,
   });
   const copyMenu=$('copyMenu'),copyToggle=copyMenu.querySelector('summary');
   document.addEventListener('click',event=>{if(!copyMenu.contains(event.target))copyMenu.open=false;});
