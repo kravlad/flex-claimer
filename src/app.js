@@ -16,7 +16,9 @@
   // Each action opens a dialog of the own template actions, which are created below, once the state and the
   // editor functions they need exist; onAction calls through ownTemplateActions at activation, by when it is set.
   const typeMenu = FlexTypeMenu.create({container:$('typeMenu'),input:$('type'),labelId:'typeLabel',tree:typeTree,onAction:key=>ownTemplateActions.menuActions[key]()});
-  $('type').value = typeMenu.firstKey;typeMenu.sync();
+  // The page starts with no template chosen: '' is the key of no menu item. It is set here because a browser may restore
+  // the value of the hidden input on a reload.
+  $('type').value='';
   let language = 'en';
   const staticText = [...document.querySelectorAll('[data-i18n]')].map(el=>({el,source:el.textContent}));
   const translatedAttributes = [['data-i18n-placeholder','placeholder'],['data-i18n-aria','aria-label'],['data-i18n-title','title']]
@@ -44,23 +46,9 @@
     $('language').value=language;
     for(const {el,source} of staticText)el.textContent=t(source);
     for(const {el,attribute,source} of translatedAttributes)el.setAttribute(attribute,t(source));
-    for(const [id,produce] of dynamicText)$(id).textContent=produce();
-    showLinkNotice();
-  }
-  const recipientRows = [{checkbox:'sendSupport',email:'emailSupport'},{checkbox:'sendJeff',email:'emailJeff'},{checkbox:'sendCustom',email:'emailCustom'}];
-  function selectedRecipientInputs() {
-    return recipientRows.filter(row=>$(row.checkbox).checked).map(row=>$(row.email));
-  }
-  function uniqueAddresses(inputs) {
-    const seen=new Set();
-    return inputs.map(input=>input.value.trim()).filter(address=>{
-      const key=address.toLowerCase();
-      if(!address||seen.has(key))return false;
-      seen.add(key);return true;
-    });
-  }
-  function updateRecipientHint() {
-    $('recipientHint').textContent=uniqueAddresses(selectedRecipientInputs()).join(', ');
+    // A text whose element is gone (a custom field that Clear removed) is forgotten.
+    for(const [id,produce] of dynamicText)if($(id))$(id).textContent=produce();else dynamicText.delete(id);
+    linkOpening.showNotice();
   }
   const defaults = templates;
   const emailText = config.emailText;
@@ -83,39 +71,38 @@
   const savedName=()=>preferences.name||'';
   // ?view=json or ?view=text shows the machine view of an agent link instead of the form; the form is not wired then.
   const machineFormat=FlexMachineView.format(location.search);
-  if(machineFormat){FlexMachineView.show(machineFormat,{fragment:location.hash.slice(1),name:savedName(),builtins:defaults,firstKey:typeMenu.firstKey,emailText});return;}
-  $('name').value = preferences.name || '';
-  $('sendSupport').checked=config.recipients.support.checked;$('sendJeff').checked=config.recipients.jeff.checked;$('sendCustom').checked=false;
-  $('emailSupport').value=config.recipients.support.address;
-  $('emailJeff').value=config.recipients.jeff.address;
-  $('emailCustom').value=preferences.addresses?.custom ?? '';
+  if(machineFormat){FlexMachineView.show(machineFormat,{fragment:location.hash.slice(1),name:savedName(),builtins:defaults,emailText});return;}
+  const blockFields=FlexBlockFields.create({savedName,onEdit:fieldsChanged,t,setUiText}); // The fields of the form (see block-fields.js).
+  // The "To" rows of the form (see recipients.js), wired only here, past the machine view.
+  const recipientGroup=FlexRecipients.create({config:config.recipients,savedAddress:()=>preferences.addresses?.custom??'',savePreferences,setUiText});
+  recipientGroup.reset();
   language=preferences.language || 'en';
   // The causes of the notice that offers "Update from template": none while it is closed, template when the template
   // changed after manual edits, details when the fields changed under textOnlyEdits.
   const PendingCause=Object.freeze({none:'',template:'template',details:'details'});
   // email: the email model of the email (see FlexEmailModel.emailModel), whose bound values follow the fields.
   // pending: the PendingCause of the open notice; while it is not none, sending waits for "Update from template".
-  // textOnlyEdits: true while the manual edits came from a share link without bound values, so the email cannot
-  // follow its fields.
+  // textOnlyEdits: true while the manual edits have no bound values (the email was written without a template, or came
+  // from a share link without them), so the email cannot follow its fields.
   let email, pending = PendingCause.none, textOnlyEdits = false;
-  // True while the custom address input holds an address opened from a share link: it is for this page only,
-  // so saving keeps the previously saved address until the recipient edits the input.
-  let linkAddress = false;
   function savePreferences() {
-    if(editedFields.has('name'))preferences.name = $('name').value.trim();
+    if(blockFields.isEdited('name'))preferences.name = $('name').value.trim();
     preferences.language = language;
-    if(!linkAddress)preferences.addresses={custom:$('emailCustom').value.trim()};
+    const address=recipientGroup.addressToSave();
+    if(address!==undefined)preferences.addresses={custom:address};
     try {localStorage.setItem(STORAGE_KEY,JSON.stringify(preferences));return true;} catch {return false;}
   }
   // Templates opened from a share link, by issue type: they apply to this page only and are never saved.
   const linkTemplates = {};
   // The own template of the sender opened from a share link, {name, id, template} (id only when the link carried one),
   // shown in the type menu under FlexOwnTemplates.linkKey; undefined while the page has none. A link whose id names an
-  // own template stored on this page does not set it (see applyShareLink).
+  // own template stored on this page does not set it (see link-opening.js).
   let linkOwn;
-  // What the type menu's selected key stands for (see FlexTemplateChoice.resolve): its template is the active template the
-  // editor starts from, own the selected own template (undefined while a built-in issue type is selected).
-  function templateChoice(){return FlexTemplateChoice.resolve($('type').value,{linkTemplates,linkOwn,ownTemplates:preferences.ownTemplates,builtins:defaults});}
+  const dropLinkOwn=()=>{linkOwn=undefined;};
+  // What a type menu key stands for (see FlexTemplateChoice.resolve), the selected one by default: its template is then the
+  // active template the editor starts from (undefined while no template is chosen), own the selected own template (undefined
+  // while a built-in issue type or no template is selected).
+  function templateChoice(key=$('type').value){return FlexTemplateChoice.resolve(key,{linkTemplates,linkOwn,ownTemplates:preferences.ownTemplates,builtins:defaults});}
   // Fills the "My templates" group with the own templates sorted by name, then the own template of a share link while
   // the page has one; names show as typed, untranslated.
   function showOwnTemplates(){
@@ -125,48 +112,15 @@
   }
   // The editor's working copy of the active template: the email and the share link are built from it. Loading the
   // editor resets it to the active template; each valid edit replaces it for this email only, nothing is stored.
+  // undefined while no template is chosen.
   let workingTemplate;
-  const fieldIds = ['date', 'start', 'end', 'station', 'name', 'details'];
-  const fieldInputs = new Map(fieldIds.map(id=>[id,$(id)]));
-  const editedFields = new Set(preferences.name?['name']:[]);
-  let activeFields = new Set();
-  function addCustomField(key){
-    const field=document.createElement('div');field.className='field custom-field';
-    const input=document.createElement('input');input.type='text';input.id=`customFieldInput-${key}`;input.autocomplete='off';input.dataset.fieldKey=key;
-    const label=document.createElement('label');label.htmlFor=input.id;label.append(document.createTextNode(key+' '));
-    const requirement=document.createElement('span');requirement.className='optional';requirement.id=`customFieldRequirement-${key}`;label.append(requirement);
-    field.append(label,input);$('customFields').append(field);
-    input.addEventListener('input',fieldChanged);
-    fieldInputs.set(key,input);
+  // Shows the badge and "Update from template" next to the subject and body for the state of the email. Without a
+  // template there is nothing to update from, and the badge shows only for an email the driver wrote.
+  function showDraftState(){
+    setUiText('draftBadge',email.edited?'Edited by you':'Template');
+    $('draftBadge').hidden=!workingTemplate&&!email.edited;
+    $('resetEdits').hidden=!workingTemplate||!email.edited;
   }
-  function updateFields(template){
-    const rules=FlexTemplating.fields(template.subject,template.body);
-    activeFields = new Set(rules.visible);
-    const requiredFields=new Set(rules.required);
-    const customFields=rules.visible.filter(key=>!fieldIds.includes(key));
-    for(const key of customFields){
-      if(!fieldInputs.has(key))addCustomField(key);
-      $('customFields').append(fieldInputs.get(key).closest('.field'));
-    }
-    $('customFields').hidden=!customFields.length;
-    for(const [key,input] of fieldInputs){
-      const visible=activeFields.has(key);
-      input.closest('.field').hidden=!visible;
-      input.disabled=!visible;
-      input.required=visible&&requiredFields.has(key);
-      if(visible&&!editedFields.has(key))input.value=rules.defaults[key]??'';
-      input.setCustomValidity('');
-      const requirementId=fieldIds.includes(key)?`${key}Requirement`:`customFieldRequirement-${key}`;
-      setUiText(requirementId,input.required?'· required':'· optional');
-    }
-    const timeRow=$('start').closest('.row');
-    timeRow.hidden=!activeFields.has('start')&&!activeFields.has('end');
-    timeRow.classList.toggle('single-field',activeFields.has('start')!==activeFields.has('end'));
-  }
-  // The raw values of the field inputs by key, as FlexEmailModel.emailModel takes them.
-  function fieldValues(){return Object.fromEntries([...fieldInputs].map(([key,input])=>[key,input.value]));}
-  // Shows the badge and "Update from template" next to the subject and body for the state of the email.
-  function showDraftState(){setUiText('draftBadge',email.edited?'Edited by you':'Template');$('resetEdits').hidden=!email.edited;}
   // Shows the email's subject and body, and the badge and "Update from template" next to it for its state.
   function showDraft(){
     const {subject,body}=email.text();
@@ -174,9 +128,11 @@
     $('body').value=body;
     showDraftState();
   }
-  // Builds a new email without manual edits from the working template and the field inputs, so every value is bound.
+  // Builds a new email without manual edits: from the working template and the field inputs, so every value is bound, or an
+  // empty one while no template is chosen.
   function render(){
-    email=FlexEmailModel.emailModel(workingTemplate,fieldValues(),emailText);textOnlyEdits=false;showDraft();
+    email=workingTemplate?FlexEmailModel.emailModel(workingTemplate,blockFields.values(),emailText):FlexEmailModel.emptyModel();
+    textOnlyEdits=!workingTemplate;showDraft();
     pending=PendingCause.none;$('pendingNotice').hidden=true;setUiText('error','');setUiText('actionStatus','');
     writeShareLink();
   }
@@ -194,7 +150,13 @@
     $('pendingNotice').hidden=false;setPendingText(false);
   }
   // The email's bound values follow the field inputs and the email is shown.
-  function followFields(){email.follow(fieldValues());showDraft();}
+  function followFields(){email.follow(blockFields.values());showDraft();}
+  // Shows a subject and a body as an email with manual edits and no bound values. Without a template an empty one counts
+  // as not written: the email stays as render() left it.
+  function showTextEmail({subject,body}){
+    if(!workingTemplate&&!subject&&!body)return;
+    textOnlyEdits=true;email=FlexEmailModel.textModel(subject,body);showDraft();
+  }
   // The start of every change of the template or the fields: clears the action status and builds an email without
   // manual edits again. Returns true when it did, so the caller has nothing left to do; false for an edited email.
   function renderUnlessEdited(){
@@ -203,9 +165,10 @@
     render();return true;
   }
   // After a change of the template (or the fields it set): an email without manual edits is built again; one with
-  // manual edits is kept, follows the fields and shows the notice.
+  // manual edits is kept, follows the fields and shows the notice, or stays as plain text once no template is chosen.
   function parametersChanged(){
     if(renderUnlessEdited())return;
+    if(!workingTemplate){const written=email.text();render();showTextEmail(written);writeShareLink();return;}
     if(!textOnlyEdits)followFields();
     showPending(PendingCause.template);
   }
@@ -216,20 +179,23 @@
     if(textOnlyEdits)showPending(PendingCause.details);
     else followFields();
   }
-  function fieldChanged(event){editedFields.add(event.target.dataset.fieldKey||event.target.id);event.target.setCustomValidity('');fieldsChanged();}
   // Enables or disables both save buttons: a template that fails the check cannot be saved either way.
   function setSaveEnabled(enabled){for(const id of ['saveOwnTemplate','saveAsTemplate'])$(id).disabled=!enabled;}
   // Loads the active template into the editor and the working copy and rebuilds the fields; shows the own template's (or a
   // share link's own template's) name or the type's label and hint, hides Save, Rename, Export and Delete unless a stored own
-  // template is selected and shows the loaded text's check result (checkEditor): the status and the save buttons.
+  // template is selected and shows the loaded text's check result (checkEditor): the status and the save buttons. While no
+  // template is chosen, the type button asks to choose one, and the hint, the editor and every field are hidden. The status
+  // under the issue type, which tells about a deleted template (see own-template-actions.js), is cleared.
   function loadEditor(){
-    const {template:t,own,builtin,name}=templateChoice();
-    $('templateSubject').value=t.subject;$('templateBody').value=t.body;
-    workingTemplate={subject:t.subject,body:t.body};updateFields(t);
+    const {template,own,builtin,name}=templateChoice(),shown=template??{subject:'',body:''};
+    workingTemplate=template;
+    $('templateSubject').value=shown.subject;$('templateBody').value=shown.body;blockFields.show(shown);
     // A named template shows its name as typed and has no issue-type hint.
-    if(name!==undefined)setPlainText('typeButtonText',name);else setUiText('typeButtonText',builtin.label);
+    if(name!==undefined)setPlainText('typeButtonText',name);else setUiText('typeButtonText',builtin?builtin.label:'Choose an issue type');
     setUiText('typeHint',builtin?builtin.hint:'');for(const id of ['saveOwnTemplate','renameOwnTemplate','exportOwnTemplate','deleteOwnTemplate'])$(id).hidden=!own;
-    checkEditor();showBase();
+    for(const id of ['typeHint','templateEditor'])$(id).hidden=!template;
+    setUiText('typeStatus','');if(template)checkEditor();else setUiText('templateStatus','');
+    showBase();
   }
   // Shows, for the selected own template with a live base (FlexOwnTemplates.baseSource), the editor's "Made from" line with
   // the base's name (a built-in label translated, an own name as typed) and its "Use base template text" button; hides
@@ -259,7 +225,7 @@
   // email keep their last valid form.
   function templateEdited(){
     if(!checkEditor())return;
-    workingTemplate={subject:$('templateSubject').value,body:$('templateBody').value};updateFields(workingTemplate);parametersChanged();
+    workingTemplate={subject:$('templateSubject').value,body:$('templateBody').value};blockFields.show(workingTemplate);parametersChanged();
   }
   for(const id of ['templateSubject','templateBody'])$(id).addEventListener('input',templateEdited);
   // The own template editor actions (Save as a separate template, Save, Rename, Delete, the base buttons and the New
@@ -267,13 +233,12 @@
   // state reaches them through these deps, so this file stays its owner. preferences and linkTemplates are never
   // rebound, so the objects are passed; linkOwn and workingTemplate are rebound, so they go through functions.
   const ownTemplateActions=FlexOwnTemplateActions.create({
-    preferences,savePreferences,linkTemplates,dropLinkOwn:()=>{linkOwn=undefined;},workingTemplate:()=>workingTemplate,templateChoice,
+    preferences,savePreferences,linkTemplates,dropLinkOwn,workingTemplate:()=>workingTemplate,templateChoice,
     builtins:defaults,nameMaxLength:config.ownTemplates.nameMaxLength,typeMenu,typeTree,t,format,setUiText,setPlainText,
     showOwnTemplates,loadEditor,parametersChanged,showBase,
   });
   // Puts the editor and the working copy back to the active template; the email follows as after an edit.
   $('discardTemplateEdits').addEventListener('click',()=>{loadEditor();parametersChanged();});
-  for(const id of fieldIds)$(id).addEventListener('input',fieldChanged);
   // Each input in the subject or the body is a manual edit of the draft. Its range comes from the selection the edit
   // event changes, recorded before the input (see FlexEmailModel.editRange).
   for(const id of ['subject','body']){
@@ -282,23 +247,17 @@
     $(id).addEventListener('input',event=>{
       const range=FlexEmailModel.editRange(email.text()[id],$(id).value,selection,event.inputType);selection=undefined;
       email.edit(id,range);
+      // An email written without a template and emptied again counts as not written.
+      if(!workingTemplate&&!$('subject').value&&!$('body').value)render();
       showDraftState();setUiText('error','');setUiText('actionStatus','');
     });
   }
   $('name').addEventListener('change',savePreferences);
-  for(const {checkbox,email:emailInput} of recipientRows){
-    $(checkbox).addEventListener('change',()=>{updateRecipientHint();setUiText('error','');setUiText('actionStatus','');});
-    $(emailInput).addEventListener('input',()=>{updateRecipientHint();setUiText('error','');setUiText('actionStatus','');});
-    $(emailInput).addEventListener('change',()=>{$(emailInput).value=$(emailInput).value.trim();updateRecipientHint();savePreferences();});
-  }
-  $('emailCustom').addEventListener('input',()=>{linkAddress=false;});
   $('language').addEventListener('change',()=>{language=$('language').value==='en'?'en':'ru';applyLanguage();savePreferences();});
   for(const id of ['regenerate','resetEdits'])$(id).addEventListener('click',render);
   function validate(){
     setUiText('error','');
-    for(const input of fieldInputs.values()){
-      input.setCustomValidity(input.required&&!input.value.trim()?t('Fill in this required field.'):'');
-    }
+    blockFields.checkRequired();
     if(!$('blockForm').reportValidity()){
       setUiText('error','Check the highlighted fields, then select “Create email”.');
       $('error').scrollIntoView({block:'center'});
@@ -310,22 +269,9 @@
     if(FlexTemplating.leftVariables($('subject').value+'\n'+$('body').value).length){setUiText('error','The email still contains template variables. Replace them with actual values.');return false;}
     return true;
   }
-  function validatedRecipients(){
-    const selectedInputs=selectedRecipientInputs();
-    if(!selectedInputs.length){setUiText('error','Select an email recipient.');$('sendSupport').focus();return;}
-    for(const input of selectedInputs){
-      input.value=input.value.trim();
-      if(!input.reportValidity()){
-        setUiText('error','Enter a valid email address for each selected recipient.');return;
-      }
-    }
-    const selectedRecipients=uniqueAddresses(selectedInputs);
-    updateRecipientHint();
-    return selectedRecipients;
-  }
   $('createEmail').addEventListener('click',()=>{
     if(!validate())return;
-    const selectedRecipients=validatedRecipients();
+    const selectedRecipients=recipientGroup.validated();
     if(!selectedRecipients)return;
     savePreferences();
     const subject=$('subject').value.replace(/[\r\n]+/g,' ');
@@ -337,35 +283,38 @@
   // The state a share link carries (see share-link.js). The working template of a built-in type travels as a
   // fingerprint while it equals the built-in text and as its text otherwise; with an own template (stored, or opened from
   // a share link) selected it travels as its name, id (the stored template's, or the one the opened link carried, if any)
-  // and text under FlexShareLink.ownTemplateKey, without its base. Only touched fields
-  // travel, and the sender's name is replaced with {{name}} in field values, edits and the email; the name and
-  // language never travel.
+  // and text under FlexShareLink.ownTemplateKey, without its base; with no template chosen the state has no template
+  // part. Only touched fields travel, and the sender's name is replaced with {{name}} in field values, edits and the
+  // email; the name and language never travel.
   function shareState(){
     const key=$('type').value,active=workingTemplate,choice=templateChoice(),{builtin}=choice;
     const id=choice.own?.id??linkOwn?.id;
-    const template=choice.name!==undefined?{key:FlexShareLink.ownTemplateKey,name:choice.name,...id&&{id},subject:active.subject,body:active.body}:
+    const template=!active?undefined:choice.name!==undefined?{key:FlexShareLink.ownTemplateKey,name:choice.name,...id&&{id},subject:active.subject,body:active.body}:
       FlexTemplateChoice.same(active,builtin)?{key,builtin:FlexShareLink.fingerprint(builtin.subject,builtin.body)}:{key,subject:active.subject,body:active.body};
     const withoutName=text=>FlexShareLink.replaceName(text,$('name').value);
-    const fields={};
-    for(const field of editedFields)if(field!=='name')fields[field]=withoutName(fieldInputs.get(field).value);
+    const fields=Object.fromEntries(Object.entries(blockFields.edited()).map(([key,value])=>[key,withoutName(value)]));
     const subject=withoutName($('subject').value),body=withoutName($('body').value);
-    const state={template,fields};
+    const state={...template&&{template},fields};
     if(email.edited){
       state.edits={subject,body};
       if(!textOnlyEdits)state.edits.model=FlexShareLink.replaceModelName(email.toJSON(),$('name').value);
     }
-    state.recipients={support:$('sendSupport').checked,jeff:$('sendJeff').checked,custom:$('sendCustom').checked,address:$('emailCustom').value};
-    state.email={to:uniqueAddresses(selectedRecipientInputs()),subject,body};
+    state.recipients=recipientGroup.state();
+    state.email={to:recipientGroup.addresses(),subject,body};
     return state;
   }
   let shareSequence=0,linkOpened=false;
-  // Puts the current draft into the address fragment without adding a history entry. Encoding is async, so
-  // only the newest call writes: an older, slower encode never replaces a newer link. Nothing is written
-  // before the link the page was opened with has been processed, so loading never overwrites it.
+  // Whether the page holds a draft: anything that differs from the empty start.
+  function hasDraft(){return !!workingTemplate||email.edited||blockFields.entered()||recipientGroup.changed();}
+  // Runs after every change of the draft: shows or hides "Clear" and puts the draft into the address fragment without
+  // adding a history entry, or removes the fragment while there is no draft. Encoding is async, so only the newest call writes: an older, slower encode never replaces a
+  // newer link. Nothing is written before the link the page was opened with has been processed, so loading never
+  // overwrites it.
   async function writeShareLink(){
+    clearButton.update();
     if(!linkOpened)return;
-    const sequence=++shareSequence,fragment=await FlexShareLink.encode(shareState());
-    if(sequence===shareSequence)history.replaceState(history.state,'',`${location.pathname}${location.search}#${fragment}`);
+    const sequence=++shareSequence,fragment=hasDraft()?'#'+await FlexShareLink.encode(shareState()):'';
+    if(sequence===shareSequence)history.replaceState(history.state,'',location.pathname+location.search+fragment);
   }
   // Any user edit may change the draft (fields, type, subject and body, recipients), so every input and change
   // event rewrites the link; the edit's own handlers have run by the time the event bubbles to the document.
@@ -373,71 +322,18 @@
   // A link pasted into an open tab changes only the fragment, so the page reloads to open it from scratch;
   // the page's own writes use history.replaceState, which never fires hashchange.
   window.addEventListener('hashchange',()=>location.reload());
-  // What the page tells about the opened share link, one line each; functions, so they read in the current language.
-  const linkMessages=[];
-  // The notices' English texts live in share-link.js, next to the checks that report them; the page only translates them.
-  const linkTexts=FlexShareLink.texts;
-  // Shows the link messages in #linkNotice, one line each in the current language; hides the notice when there are none.
-  function showLinkNotice(){
-    $('linkNotice').replaceChildren(...linkMessages.map(message=>{const line=document.createElement('div');line.textContent=message();return line;}));
-    $('linkNotice').hidden=!linkMessages.length;
-  }
-  // Opens the draft in the address fragment on this page only: nothing from a link is saved, so the
-  // recipient's stored name, custom address and language stay as they were. Resolves to whether
-  // the draft was applied; a link that cannot be read at all is not, and stays in the address.
-  async function openShareLink(){
-    const fragment=location.hash.slice(1);
-    if(!fragment)return true;
-    // The recipient's saved name fills {{name}}; without one the placeholder stays, showing what is missing.
-    return applyShareLink(await FlexShareLink.decode(fragment),savedName());
-  }
-  // Applies a decoded share link to the form, with name filling the {{name}} placeholders of fields and edits, and
-  // shows what it tells about the link. Returns whether the draft was applied.
-  function applyShareLink({state:{template,fields={},edits,recipients},problems},name){
-    const unreadable=FlexShareLink.wholeLinkProblem(problems);
-    if(unreadable){linkMessages.push(()=>t(linkTexts.unreadable[unreadable.part]));showLinkNotice();return false;}
-    if(template){
-      // A built-in marker opens the current built-in text; the text of a type that no longer exists opens as the
-      // built-in “Other issue” template (key 'custom'); a template that is not restored leaves a known type with its built-in template. A named
-      // template (the sender's own template) whose id names an own template stored on this page opens as a page-only edit
-      // of that template: the link's text replaces its stored text until the page closes, nothing is saved. Any other
-      // named template opens under its name as the last item of "My templates", for this page only, and keeps its id so
-      // that a link made from it carries the id on.
-      const opened=FlexShareLink.openTemplate(template,defaults);
-      if(opened.name!==undefined){
-        const stored=opened.id!==undefined&&preferences.ownTemplates.some(own=>own.id===opened.id);
-        if(stored){const key=FlexOwnTemplates.menuKey(opened.id);linkTemplates[key]=opened.template;$('type').value=key;}
-        else{linkOwn={name:opened.name,...opened.id!==undefined&&{id:opened.id},template:opened.template};showOwnTemplates();$('type').value=FlexOwnTemplates.linkKey;}
-        typeMenu.sync();
-      }
-      else if(opened.template)linkTemplates[opened.key]=opened.template;
-      if(opened.key){$('type').value=opened.key;typeMenu.sync();}
-      if(opened.note)linkMessages.push(()=>t(linkTexts.notes[opened.note]));
-      if(opened.problem)problems.unshift(opened.problem);
-    }
-    // Restored fields count as touched, so the template's defaults do not replace them; a custom field gets
-    // its input even when the template hides it, to keep the sender's hidden values.
-    for(const [key,value] of Object.entries(fields)){
-      if(!fieldInputs.has(key))addCustomField(key);
-      editedFields.add(key);fieldInputs.get(key).value=FlexShareLink.fillName(value,name);
-    }
-    loadEditor();render();
-    // Manual edits with their bound values follow this page's fields, its saved name included; without them (a link
-    // made before bound values, or a model that failed its check) they open as text.
-    if(edits){
-      textOnlyEdits=!edits.model;
-      email=textOnlyEdits?FlexEmailModel.textModel(FlexShareLink.fillName(edits.subject,name),FlexShareLink.fillName(edits.body,name)):
-        FlexEmailModel.restoreModel(FlexShareLink.fillModelName(edits.model,name),fieldValues(),emailText);
-      showDraft();
-    }
-    if(recipients){
-      $('sendSupport').checked=recipients.support;$('sendJeff').checked=recipients.jeff;$('sendCustom').checked=recipients.custom;
-      $('emailCustom').value=recipients.address;linkAddress=true;updateRecipientHint();
-    }
-    if(problems.length)linkMessages.push(()=>FlexShareLink.describeParts(problems,t));
-    showLinkNotice();
-    return true;
-  }
+  // Shows the email of a serialized model from a share link: its bound values follow this page's fields.
+  function showModelEmail(model){textOnlyEdits=false;email=FlexEmailModel.restoreModel(model,blockFields.values(),emailText);showDraft();}
+  // Opens the share link in the address on this page and shows what it tells about the link (see link-opening.js).
+  const linkOpening=FlexLinkOpening.create({
+    builtins:defaults,t,savedName,preferences,linkTemplates,setLinkOwn:own=>{linkOwn=own;},typeMenu,showOwnTemplates,
+    loadEditor,render,restoreField:blockFields.restore,showTextEmail,showModelEmail,showRecipients:recipientGroup.show,
+  });
+  // The "Clear" button of the "Issue and block" card (see clear.js).
+  const clearButton=FlexClear.create({
+    t,hasDraft,emailEdited:()=>email.edited,templateChoice,linkTemplates,hasLinkOwn:()=>!!linkOwn,dropLinkOwn,showOwnTemplates,
+    blockFields,recipientGroup,clearLinkNotice:linkOpening.clearNotice,loadEditor,render,
+  });
   const copyMenu=$('copyMenu'),copyToggle=copyMenu.querySelector('summary');
   document.addEventListener('click',event=>{if(!copyMenu.contains(event.target))copyMenu.open=false;});
   // More is a group entry of the Copy menu: it folds the less common copies away, and the menu always starts with its
@@ -477,7 +373,7 @@
     await runEmailAction(async()=>{
       let text=$('body').value;
       if(format==='object'){
-        const to=validatedRecipients();
+        const to=recipientGroup.validated();
         if(!to)return false;
         text=JSON.stringify({to,subject:$('subject').value,body:text});
       }else if(format==='line')text=JSON.stringify(text);
@@ -525,9 +421,9 @@
   // for translations) and the start of the status for the short link (texts in short-link.js, given to
   // FlexShortLink.describe, which builds the rest).
   const copiedLinks={
-    share:{button:'copyShareLink',shortButton:'copyShortShareLink',status:linkTexts.copied.share,shortStatus:FlexShortLink.texts.copied.share},
-    agent:{button:'copyAgentLink',shortButton:'copyShortAgentLink',view:'json',status:linkTexts.copied.agent,shortStatus:FlexShortLink.texts.copied.agent},
-    text:{button:'copyTextLink',shortButton:'copyShortTextLink',view:'text',status:linkTexts.copied.text,shortStatus:FlexShortLink.texts.copied.text},
+    share:{button:'copyShareLink',shortButton:'copyShortShareLink',status:FlexShareLink.texts.copied.share,shortStatus:FlexShortLink.texts.copied.share},
+    agent:{button:'copyAgentLink',shortButton:'copyShortAgentLink',view:'json',status:FlexShareLink.texts.copied.agent,shortStatus:FlexShortLink.texts.copied.agent},
+    text:{button:'copyTextLink',shortButton:'copyShortTextLink',view:'text',status:FlexShareLink.texts.copied.text,shortStatus:FlexShortLink.texts.copied.text},
   };
   // The link of the given kind of copiedLinks with the current draft: the page address with the draft in its fragment.
   // The draft is written to the address first, once the opened link is processed. The page's own query (another view,
@@ -582,8 +478,8 @@
   }
   for(const [kind,{shortButton}] of Object.entries(copiedLinks))$(shortButton).addEventListener('click',()=>copyShortLink(kind));
   $('blockForm').addEventListener('submit',event=>{event.preventDefault();$('createEmail').click();});
-  applyLanguage();updateRecipientHint();showOwnTemplates();loadEditor();render();
+  applyLanguage();showOwnTemplates();loadEditor();render();
   // Once the link is processed, user edits write the draft; only an applied draft replaces the link at once,
   // so an unreadable link stays in the address (and shows its notice on reload) until the first edit.
-  const shareLinkOpening=openShareLink().then(applied=>{linkOpened=true;if(applied)return writeShareLink();});
+  const shareLinkOpening=linkOpening.open().then(applied=>{linkOpened=true;if(applied)return writeShareLink();});
 })();

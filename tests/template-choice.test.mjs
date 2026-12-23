@@ -90,6 +90,11 @@ test('resolve for the share link key gives the link own template text and name, 
   for (const part of ['own', 'builtin', 'base']) assert.equal(choice[part], undefined, part);
 });
 
+test('resolve for the empty key, no template chosen, gives no template, name or base and is not shared', () => {
+  const choice = templateChoice.resolve('', {linkTemplates: {}, ownTemplates, builtins});
+  assert.deepEqual(plain(choice), {shared: false});
+});
+
 test('edited compares a text with a stored one as the editor shows them, so line endings alone are no edit', () => {
   const stored = {subject: 'Gate\r\ncode', body: 'One\r\nTwo\rThree'};
   assert.equal(templateChoice.edited({subject: 'Gatecode', body: 'One\nTwo\nThree'}, stored), false);

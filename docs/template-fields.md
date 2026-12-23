@@ -94,7 +94,8 @@ valid `YYYY-MM-DD` date and `HH:mm` time. For `block`, set defaults on `date`,
 
 Editing or switching templates updates untouched inputs to the template's
 defaults. Once you edit or clear a field, your input takes priority for the rest
-of the current page session, even after switching templates. Clearing a default
+of the current page session, even after switching templates, until you select
+"Clear", which drops every value you entered. Clearing a default
 leaves the field empty; a required field then needs a new value.
 
 Default values are part of the template, so an own template applies them again
@@ -132,7 +133,7 @@ the template editor, "Discard edits", "Use base template text", saving or
 replacing an own template) keeps the email as it is, still following its fields,
 and offers "Update from template"; sending waits until you select it.
 "Update from template", also shown next to the "Edited by you" badge whenever the
-email has manual edits, drops all manual edits and builds the email from its
+email has manual edits and a template is chosen, drops all manual edits and builds the email from its
 template again, with every value bound.
 
 A share link carries the bound values with the manual edits, so the email keeps

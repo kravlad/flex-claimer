@@ -7,11 +7,12 @@
 //   savePreferences()    stores the preferences; returns whether storage took the write
 //   linkTemplates        the page's share link templates by type menu key; setOwnTemplates drops the stale ones
 //   dropLinkOwn()        clears the share link's own template once it is saved as an own template
-//   workingTemplate()    the editor's working copy ({subject, body}), which the save buttons store
+//   workingTemplate()    the editor's working copy ({subject, body}), which the save buttons store; undefined while no
+//                        template is chosen
 //   templateChoice()     what the type menu's selected key stands for (see FlexTemplateChoice.resolve)
 //   builtins             the built-in templates by key: the base texts of own templates
 //   nameMaxLength        the longest own template name (config.json ownTemplates.nameMaxLength)
-//   typeMenu             the type menu (see FlexTypeMenu.create): its firstKey, and sync after selecting a key
+//   typeMenu             the type menu (see FlexTypeMenu.create): its sync, called after selecting a key
 //   typeTree             the type menu's tree, for the New template dialog's built-in base choices
 //   t(text)              translates a UI text to the current language
 //   format(text, values) fills the {key} placeholders of a translated text
@@ -42,9 +43,10 @@
     }
 
     // Tells when a deleted own template is gone only from this page's list because storage refused the write (stored
-    // is false): it comes back when the page is reopened. A stored deletion shows no status.
+    // is false): it comes back when the page is reopened. The status shows in the editor, or under the issue type while
+    // no template is chosen, as the editor is hidden then. A stored deletion shows no status.
     function showTemplateDeleted(stored) {
-      if (!stored) setUiText('templateStatus', 'Template deleted for this page only. Browser storage is unavailable, so it comes back when the page is reopened.');
+      if (!stored) setUiText(workingTemplate() ? 'templateStatus' : 'typeStatus', 'Template deleted for this page only. Browser storage is unavailable, so it comes back when the page is reopened.');
     }
 
     // The line a confirm question gets about the own templates based on the template it asks about: a new line and
@@ -78,7 +80,7 @@
     }
 
     // The one write of preferences.ownTemplates: sets it to list. A share link's edit of a stored own template (a
-    // linkTemplates entry under its menu key, see applyShareLink in app.js) lasts only while that template's stored
+    // linkTemplates entry under its menu key, see applyShareLink in link-opening.js) lasts only while that template's stored
     // text is as it was when the link opened it, or it is stored; so each such entry is dropped when its template is
     // gone from list or its subject or body differ from the template in the old list, and the next loadEditor reads
     // the stored text. A change that leaves the text alone (rename, hiding the base note) keeps the entry.
@@ -160,9 +162,9 @@
       setOwnTemplates(root.FlexOwnTemplates.remove(preferences.ownTemplates, own.id));
       const stored = savePreferences();
       showOwnTemplates();
-      // The deleted template's base is selected while it still exists, otherwise the first issue type.
+      // The deleted template's base is selected while it still exists, otherwise no template.
       const baseMenuKey = own.base && root.FlexOwnTemplates.baseMenuKey(own.base);
-      $('type').value = root.FlexOwnTemplates.baseText(own, preferences.ownTemplates, builtins) ? baseMenuKey : typeMenu.firstKey;
+      $('type').value = root.FlexOwnTemplates.baseText(own, preferences.ownTemplates, builtins) ? baseMenuKey : '';
       typeMenu.sync();
       loadEditor();
       parametersChanged();
@@ -211,8 +213,8 @@
 
     // Opens the New template dialog ("New template…" in the type menu) with an empty name, no status and the base
     // choices built for the current language and own templates, the current template (the menu's selected key)
-    // preselected; a share link's own template is no base choice (it is not stored and carries no base), so Blank is
-    // preselected for it.
+    // preselected; Blank is preselected while no template is chosen (its key '' is the value of Blank) and for a share
+    // link's own template, which is no base choice (it is not stored and carries no base).
     function openNewTemplate() {
       $('newTemplateName').value = '';
       setUiText('newTemplateStatus', '');

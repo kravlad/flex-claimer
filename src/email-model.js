@@ -318,6 +318,12 @@
     return modelOf({used: [], subject: [{type: 'text', text: subject, manual: true}], main: [{type: 'text', text: body, manual: true}], tail: [], edited: true}, {}, {});
   }
 
+  // The email model of an email without a template that nobody has written yet: it is empty, the app adds no lines to
+  // it, and it counts as edited only after a manual edit.
+  function emptyModel() {
+    return modelOf({used: [], subject: [], main: [], tail: [], edited: false}, {}, {});
+  }
+
   // The manual edit that turned the text `before` into `after`, as {start, end, text}: the range from start to end of
   // `before` became `text`. It comes from the selection the driver changed ({start, end} of the text before the input)
   // and the input type of the edit event: a deletion with a collapsed selection removes the characters before it
@@ -354,5 +360,5 @@
     return modelOf(state, values, emailText);
   }
 
-  root.FlexEmailModel = {emailModel, restoreModel, textModel, editRange};
+  root.FlexEmailModel = {emailModel, restoreModel, textModel, emptyModel, editRange};
 })(window);

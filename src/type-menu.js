@@ -19,10 +19,10 @@
   // selection. labelId: id of the visible field label. tree: [{id?, label, items: [leaf]} | leaf], where a leaf is
   // {key, label} or an action {key, label, action: true}; a group's optional id names it for setItems.
   // onAction(key): called with the leaf's key when an action leaf is activated (click, Enter or Space); the menu closes,
-  // and the input and the selection do not change. Returns {sync, setItems, firstKey}: firstKey is the key of the first
-  // selectable leaf of the tree as built; setItems(id, items) replaces the leaves of the group with that id added
-  // by an earlier setItems by items [{key, label}] with untranslated labels, after the group's leaves from the
-  // tree, and marks the selection again.
+  // and the input and the selection do not change. An input value that is the key of no leaf (such as '') leaves the
+  // menu without a selected leaf. Returns {sync, setItems}: setItems(id, items) replaces the leaves of the group with
+  // that id added by an earlier setItems by items [{key, label}] with untranslated labels, after the group's leaves
+  // from the tree, and marks the selection again.
   function create({container, input, labelId, tree, onAction}) {
     const button = element('button', {type: 'button', id: 'typeButton', class: 'type-button', 'aria-haspopup': 'menu',
       'aria-expanded': 'false', 'aria-controls': 'typeMenuList', 'aria-labelledby': `${labelId} typeButtonText`});
@@ -52,10 +52,9 @@
       menu.append(item);
     });
     container.append(button, menu);
-    const firstKey = menu.querySelector('.menu-item').dataset.key;
 
     // Builds the list item of one leaf; translated selects whether its label carries data-i18n. An action leaf is
-    // a plain menu item without the menu-item class, so selection marks and firstKey skip it.
+    // a plain menu item without the menu-item class, so selection marks skip it.
     function leafItem({key, label, action}, translated = true) {
       const item = element('li', {role: 'none'});
       const leaf = action ? element('button', {type: 'button', role: 'menuitem', class: 'menu-entry menu-action', 'data-key': key, tabindex: '-1'}) :
@@ -207,7 +206,7 @@
     });
 
     input.addEventListener('change', sync);
-    return {sync, setItems, firstKey};
+    return {sync, setItems};
   }
 
   root.FlexTypeMenu = {create};

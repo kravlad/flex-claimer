@@ -435,6 +435,17 @@ test('a model of plain text has no bound values and counts as edited', () => {
   assert.equal(email.text().body, 'Body!\n');
 });
 
+test('an empty model has no text, no added lines and no manual edits until the driver writes in it', () => {
+  const email = emailModels.emptyModel();
+  email.follow(oct2);
+  assert.deepEqual(text(email), {subject: '', body: ''});
+  assert.equal(email.edited, false);
+  insert(email, 'subject', 0, 'Gate');
+  insert(email, 'body', 0, 'It is locked.');
+  assert.deepEqual(text(email), {subject: 'Gate', body: 'It is locked.'});
+  assert.equal(email.edited, true);
+});
+
 test('the edit range of an input comes from the selection the driver changed', () => {
   const range = (...args) => plain(emailModels.editRange(...args));
   assert.deepEqual(range('aab', 'aaab', {start: 2, end: 2}, 'insertText'), {start: 2, end: 2, text: 'a'});

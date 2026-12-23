@@ -382,12 +382,12 @@ test('openTemplate opens valid template text of a type that no longer exists as 
     {key: 'custom', template: {subject: 'Old {{station}}', body: 'Old'}, note: 'typeRemoved'});
 });
 
-test('openTemplate reports invalid template text as a template problem and still selects a known type', () => {
+test('openTemplate reports invalid template text of a known type as a template problem without a key', () => {
   assert.deepEqual(plain(shareLink.openTemplate({key: 'late', subject: 'Broken {{#if station}}', body: 'Body'}, builtins)),
-    {key: 'late', problem: {part: 'template'}});
+    {problem: {part: 'template'}});
   // Text that parses but fails the page's template check (conflicting defaults) is a template problem too.
   assert.deepEqual(plain(shareLink.openTemplate({key: 'late', subject: '{{date "2026-01-01"}}', body: '{{date "2026-01-02"}}'}, builtins)),
-    {key: 'late', problem: {part: 'template'}});
+    {problem: {part: 'template'}});
 });
 
 test('openTemplate opens a named template as its text under its name, for no issue type, whatever its key', () => {
@@ -582,8 +582,8 @@ const inputBuiltins = {
   signed: {subject: 'Hello', body: 'Hi {{name}}', label: 'Signed'},
   need: {subject: 'Need {{req:date}}', body: 'At {{req:station}} {{details "none"}} {{req:name}}', label: 'Need'},
 };
-// The input of machineInput with the built-in templates and the first type 'late', unless overridden.
-const inputOptions = (options = {}) => ({builtins: inputBuiltins, firstKey: 'late', name: 'Ann', emailText, ...options});
+// The input of machineInput with the built-in templates, unless overridden.
+const inputOptions = (options = {}) => ({builtins: inputBuiltins, name: 'Ann', emailText, ...options});
 const lateEmail = {to: ['support@example.com'], subject: 'Late January 2, 2026', body: 'Hi\n\nThanks,'};
 
 test('machineInput of a link that could not be opened as a whole returns only the name and the problems', () => {
@@ -610,20 +610,18 @@ test('machineInput opens the text of a named template carried by the link, witho
   assert.deepEqual(plain(shareLink.machineInput(decoded, inputOptions())), {name: 'Ann', email, problems: [], missing: [], mismatch: false});
 });
 
-test('machineInput without a template in the link uses the built-in template of the first type', () => {
-  const email = {to: [], subject: 'Saved January 2, 2026', body: 'Saved\n\nThanks,'};
-  const decoded = {state: {fields: {date: '2026-01-02'}, email}, problems: []};
-  assert.equal(shareLink.machineInput(decoded, inputOptions()).mismatch, true);
-  const builtin = {state: {fields: {date: '2026-01-02'}, email: lateEmail}, problems: []};
-  assert.equal(shareLink.machineInput(builtin, inputOptions()).mismatch, false);
+test('machineInput without a template in the link checks no required fields and compares no email', () => {
+  const email = {to: [], subject: 'Typed by hand', body: 'Never generated'};
+  assert.deepEqual(plain(shareLink.machineInput({state: {email}, problems: []}, inputOptions())),
+    {name: 'Ann', email, problems: [], missing: [], mismatch: false});
 });
 
-test('machineInput puts the template problem of an unusable template first and opens the first type', () => {
-  const template = {key: 'removedType', builtin: '0123abcd'};
-  const decoded = {state: {template, fields: {date: '2026-01-02'}, email: lateEmail}, problems: [{part: 'email'}]};
-  const result = shareLink.machineInput(decoded, inputOptions());
-  assert.deepEqual(plain(result.problems), [{part: 'template'}, {part: 'email'}]);
-  assert.equal(result.mismatch, false);
+test('machineInput puts the problem of a damaged or missing template first and checks nothing against any template', () => {
+  for (const template of [{key: 'need', subject: 'Broken {{#if station}}', body: 'Body'}, {key: 'removedType', builtin: '0123abcd'}]) {
+    const decoded = {state: {template, email: lateEmail}, problems: [{part: 'email'}]};
+    assert.deepEqual(plain(shareLink.machineInput(decoded, inputOptions())),
+      {name: 'Ann', email: lateEmail, problems: [{part: 'template'}, {part: 'email'}], missing: [], mismatch: false}, template.key);
+  }
 });
 
 test('machineInput notes a removed type for template text of a type that no longer exists, and no note for a changed built-in template', () => {
