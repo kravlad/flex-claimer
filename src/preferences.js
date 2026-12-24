@@ -1,5 +1,5 @@
-// Reading of the preferences this browser stores for the driver; app.js holds the object and writes it back. Web APIs
-// are read from root at call time so tests can replace them. Needs templating.js and own-templates.js.
+// Reading and writing of the preferences this browser stores for the driver; app.js holds the object. Web APIs
+// are read from root at call time so tests can replace them. Needs templating.js, own-templates.js and translation.js.
 (root => {
   'use strict';
 
@@ -13,7 +13,7 @@
         preferences.ownTemplates = root.FlexOwnTemplates.parse(saved.ownTemplates, builtins);
         if (typeof saved.name === 'string') preferences.name = saved.name;
         if (saved.language === 'en' || saved.language === 'ru') preferences.language = saved.language;
-        if (translationConfig.languages.includes(saved.translationLanguage)) preferences.translationLanguage = saved.translationLanguage;
+        if (root.FlexTranslation.isOffered(saved.translationLanguage, translationConfig)) preferences.translationLanguage = saved.translationLanguage;
         if (saved.addresses && typeof saved.addresses === 'object') {
           preferences.addresses = {};
           if (typeof saved.addresses.custom === 'string') preferences.addresses.custom = saved.addresses.custom.slice(0, 254);
@@ -23,5 +23,15 @@
     return preferences;
   }
 
-  root.FlexPreferences = {read};
+  // Stores the preferences as JSON under storageKey and returns whether the storage took them.
+  function write(storageKey, preferences) {
+    try {
+      root.localStorage.setItem(storageKey, JSON.stringify(preferences));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  root.FlexPreferences = {read, write};
 })(window);

@@ -5,7 +5,7 @@ import unittest
 
 from playwright.sync_api import expect
 
-from helpers.email_translation import EmailTranslationTestCase
+from helpers.email_translation import FAILED_RU, EmailTranslationTestCase
 
 
 class EmailTranslationBlockTests(EmailTranslationTestCase):
@@ -254,7 +254,7 @@ class EmailTranslationDraftTests(EmailTranslationTestCase):
         overflow = 'document.documentElement.scrollWidth - document.documentElement.clientWidth'
         self.translator.set(createError='NetworkError')
         self.button().click()
-        self.assert_status('Перевести на странице не удалось. Воспользуйся кнопкой «Открыть в Google Translate».')
+        self.assert_status(FAILED_RU)
         self.assertEqual(self.page.evaluate(overflow), 0)
         self.translator.set(createError='')
         self.button().click()

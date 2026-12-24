@@ -20,6 +20,7 @@ test('the characters & % + # and quotes of the text stay part of the text in the
 
 test('the two Chinese codes are written as Google knows them, as source and as target', () => {
   const {googleLink} = load();
+  // The source and target codes that the link of the pair carries.
   const codes = (from, to) => {
     const query = new URL(googleLink({text: 'a', from, to, name: ''})).searchParams;
     return [query.get('sl'), query.get('tl')];
@@ -49,6 +50,13 @@ test('the translation language is the stored one when the config lists it, else 
   const config = {defaultLanguage: 'ru', languages: ['ru', 'es']};
   assert.equal(language('es', config), 'es');
   for (const stored of ['de', 'en', '', null, undefined, 5, {}, ['es']]) assert.equal(language(stored, config), 'ru');
+});
+
+test('a language is offered only when the config lists exactly its code', () => {
+  const {isOffered} = load();
+  const config = {defaultLanguage: 'ru', languages: ['ru', 'es']};
+  assert.equal(isOffered('es', config), true);
+  for (const code of ['de', 'en', '', null, undefined, 5, {}, ['es']]) assert.equal(isOffered(code, config), false);
 });
 
 test('the text of an email is its subject, an empty line and its body', () => {
@@ -105,11 +113,13 @@ function fakeTranslator({state = 'available', create = async () => ({})} = {}) {
   const calls = {availability: [], create: []};
   return {
     calls,
+    // The options come from the module's realm, so they are recorded as plain data.
     async availability(options) {
       calls.availability.push(plain(options));
       if (state instanceof Error) throw state;
       return state;
     },
+    // Not async, so a create function that throws still throws here; the options are kept as given, for the signal.
     create(options) {
       calls.create.push(options);
       return create(options);
@@ -117,11 +127,20 @@ function fakeTranslator({state = 'available', create = async () => ({})} = {}) {
   };
 }
 
-test('a language pair is ready only when the browser can translate it without a download', async () => {
-  for (const [state, expected] of [['available', true], ['downloadable', false], ['downloading', false], ['unavailable', false], [new Error('no'), false]]) {
+test('the availability of a language pair is what the browser says', async () => {
+  for (const state of ['available', 'downloadable', 'downloading', 'unavailable']) {
     const Translator = fakeTranslator({state});
-    assert.equal(await load({Translator}).ready({from: 'en', to: 'ru'}), expected, String(state));
+    assert.equal(await load({Translator}).availability({from: 'en', to: 'ru'}), state);
     assert.deepEqual(Translator.calls.availability, [{sourceLanguage: 'en', targetLanguage: 'ru'}]);
+  }
+});
+
+test('a language pair the browser cannot tell about, by a rejection or a throw, is unavailable', async () => {
+  const rejecting = fakeTranslator({state: new Error('no')});
+  // Its availability throws at once instead of returning a rejected promise.
+  const throwing = {availability() { throw new Error('no'); }};
+  for (const Translator of [rejecting, throwing]) {
+    assert.equal(await load({Translator}).availability({from: 'en', to: 'ru'}), 'unavailable');
   }
 });
 
@@ -137,6 +156,7 @@ test('a translator is asked for within the call itself, so the driver\'s tap sti
 });
 
 test('the download of a language model is reported in whole percent', async () => {
+  // Reports the whole download while the translator is being made.
   const create = async ({monitor}) => {
     const events = new EventTarget();
     monitor(events);
@@ -146,6 +166,25 @@ test('the download of a language model is reported in whole percent', async () =
   const percents = [];
   await load({Translator: fakeTranslator({create})}).createTranslator({from: 'en', to: 'ru', onProgress: percent => percents.push(percent)});
   assert.deepEqual(percents, [0, 25, 99, 100]);
+});
+
+test('after an abort no further download progress is reported', async () => {
+  const controller = new AbortController();
+  // The browser's download goes on after the abort and keeps reporting it.
+  const create = async ({monitor}) => {
+    const events = new EventTarget();
+    monitor(events);
+    // Reports the downloaded fraction.
+    const report = loaded => events.dispatchEvent(Object.assign(new Event('downloadprogress'), {loaded}));
+    report(0.25);
+    controller.abort();
+    report(0.5);
+    return {};
+  };
+  const percents = [];
+  await load({Translator: fakeTranslator({create})}).createTranslator(
+    {from: 'en', to: 'ru', signal: controller.signal, onProgress: percent => percents.push(percent)});
+  assert.deepEqual(percents, [25]);
 });
 
 test('a refused translator, also one refused by a throw, rejects with the browser\'s error', async () => {
@@ -164,6 +203,7 @@ function translatorOf(answer = async line => line.toUpperCase()) {
   const translator = {
     calls,
     overlapping: false,
+    // A request stays open until its answer resolves, which is what overlapping is told from.
     async translate(line, options) {
       calls.push({line, signal: options?.signal});
       translator.overlapping ||= open > 0;

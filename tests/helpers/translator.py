@@ -4,6 +4,7 @@ import json
 # Installs the fake as window.Translator, with its state in window.testTranslator, which the methods of FakeTranslator
 # read and change. A pair is "<source>-<target>".
 INSTALL = '''available => {
+  // The browser rejects with a DOMException, which callers can tell apart only by its name.
   const error = name => new DOMException('Fake ' + name, name);
   const fake = window.testTranslator = {
     available: new Set(available), unavailable: new Set(), createError: '', translateError: '', ignoreAbort: false,
@@ -12,10 +13,12 @@ INSTALL = '''available => {
   // Rejects a held call when its signal aborts, unless the browser is told to ignore that.
   const rejectOnAbort = (signal, reject) => signal?.addEventListener('abort', () => fake.ignoreAbort || reject(error('AbortError')));
   window.Translator = class {
+    // A pair made unavailable stays so even when it is also in available; any other pair needs a download.
     static async availability({sourceLanguage, targetLanguage}) {
       const pair = `${sourceLanguage}-${targetLanguage}`;
       return fake.unavailable.has(pair) ? 'unavailable' : fake.available.has(pair) ? 'available' : 'downloadable';
     }
+    // Records the pair also when it then refuses it; a download without the driver's tap is refused, as in Chrome.
     static async create({sourceLanguage, targetLanguage, signal, monitor}) {
       const pair = `${sourceLanguage}-${targetLanguage}`, target = new EventTarget();
       fake.creates.push(pair);
@@ -36,6 +39,7 @@ INSTALL = '''available => {
       signal?.addEventListener('abort', () => { translator.gone = true; fake.destroyed.push(pair); });
       return translator;
     }
+    // Records the text also when it then rejects it; the switches are read at the call, not when a held one is answered.
     async translate(text, {signal} = {}) {
       fake.sent.push([this.pair, text]);
       if (this.gone) throw error('InvalidStateError');

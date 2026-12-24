@@ -5,14 +5,18 @@ import {loadScripts} from './helpers/load-scripts.mjs';
 const storageKey = 'preferences';
 const translationConfig = {defaultLanguage: 'ru', languages: ['ru', 'es']};
 
+// Loads the module (after the scripts it uses) into its own realm, in a browser with the given storage.
+function load(localStorage) {
+  return loadScripts(
+    ['vendor/handlebars.min.js', 'src/templating.js', 'src/own-templates.js', 'src/translation.js', 'src/preferences.js'],
+    {localStorage},
+  ).FlexPreferences;
+}
+
 // What the module reads from a browser whose storage answers with getItem. The result comes from the module's realm,
-// so it is returned as plain JSON data, as savePreferences stores it.
+// so it is returned as plain JSON data, as the module stores it.
 function readFrom(getItem) {
-  const {FlexPreferences} = loadScripts(
-    ['vendor/handlebars.min.js', 'src/templating.js', 'src/own-templates.js', 'src/preferences.js'],
-    {localStorage: {getItem}},
-  );
-  return JSON.parse(JSON.stringify(FlexPreferences.read(storageKey, {builtins: {}, translationConfig})));
+  return JSON.parse(JSON.stringify(load({getItem}).read(storageKey, {builtins: {}, translationConfig})));
 }
 
 // What the module reads when the browser stores the text under the preferences key.
@@ -37,6 +41,7 @@ test('the stored name, interface language, address and own templates are read', 
 
 test('damaged JSON, JSON that is no object and storage that throws read as nothing stored', () => {
   for (const text of ['', '{"name":', 'null', '5', '"text"', 'true']) assert.deepEqual(readText(text), {ownTemplates: []}, text);
+  // Refuses every read, as a storage that the browser blocks does.
   const blocked = () => { throw new Error('SecurityError'); };
   assert.deepEqual(readFrom(blocked), {ownTemplates: []});
 });
@@ -52,4 +57,24 @@ test('the translation language is read only when the config lists it', () => {
   for (const translationLanguage of ['de', 'en', '', 5, null, ['es']]) {
     assert.deepEqual(readValue({translationLanguage}), {ownTemplates: []}, String(translationLanguage));
   }
+});
+
+test('written preferences read back the same', () => {
+  const stored = new Map();
+  const {write} = load({setItem: (key, text) => stored.set(key, text)});
+  const preferences = {
+    ownTemplates: [{id: '0123456789abcdef', name: 'Mine', subject: 'Subject', body: 'Body'}],
+    name: 'Ann Driver',
+    language: 'ru',
+    translationLanguage: 'es',
+    addresses: {custom: 'mine@example.com'},
+  };
+  assert.equal(write(storageKey, preferences), true);
+  assert.deepEqual(readFrom(key => stored.get(key) ?? null), preferences);
+});
+
+test('a storage that refuses the preferences gives false instead of its error', () => {
+  // Refuses every write, as a full or blocked storage does.
+  const setItem = () => { throw new Error('QuotaExceededError'); };
+  assert.equal(load({setItem}).write(storageKey, {ownTemplates: []}), false);
 });

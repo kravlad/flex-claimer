@@ -63,6 +63,26 @@ class DetailsRestoringTests(DetailsTranslationTestCase):
         expect(self.restore_button()).to_be_hidden()
         expect(self.field()).to_be_focused()
 
+    def test_translating_the_page_s_own_translation_again_keeps_the_original(self):
+        """The unchanged translation is not another text, however often it is translated."""
+        self.open_details()
+        for text in ['[en] Опоздал', '[en] [en] Опоздал', '[en] [en] [en] Опоздал']:
+            self.details_button().click()
+            self.assert_details(text)
+        self.restore_button().click()
+        self.assert_details('Опоздал')
+
+    def test_translating_a_corrected_translation_makes_it_the_original(self):
+        """What the driver corrected is another text."""
+        self.open_details()
+        self.details_button().click()
+        self.assert_details('[en] Опоздал')
+        self.field().fill('I was late')
+        self.details_button().click()
+        self.assert_details('[en] I was late')
+        self.restore_button().click()
+        self.assert_details('I was late')
+
     def test_only_a_translated_text_replaces_the_original(self):
         """A failed or a stopped translation leaves the earlier original; the next one that succeeds takes its place."""
         self.open_details()
@@ -112,6 +132,23 @@ class DetailsTranslationRunTests(DetailsTranslationTestCase):
         self.assert_details('Left')
         self.answer('translation')
         self.assert_details('Left')
+
+    def test_a_template_without_the_field_stops_the_translation(self):
+        """The hidden field keeps the driver's text, also for a template that has the field, with nothing to restore."""
+        own = [self.own_template(1, 'Mine', 'Late', '{{details}}'), self.own_template(2, 'Other', 'Late', 'Gone')]
+        for stage, ignore in self.RUNS:
+            with self.subTest(stage, ignore_abort=ignore):
+                self.open_details(preferences={'ownTemplates': own})
+                self.start(stage, ignore)
+                self.choose(f'own:{2:016x}')
+                expect(self.field()).to_be_hidden()
+                self.answer(stage)
+                self.assert_details('Опоздал')
+                self.choose(f'own:{1:016x}')
+                self.assert_details('Опоздал')
+                expect(self.restore_button()).to_be_hidden()
+                expect(self.details_button()).to_be_enabled()
+                self.assertEqual(self.translator.sent_texts(), [] if stage == 'creation' else ['Опоздал'])
 
     def test_another_translation_language_stops_the_translation(self):
         """The text stays, and the next tap translates it from the new language."""

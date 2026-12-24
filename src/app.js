@@ -79,7 +79,7 @@
     preferences.language = language;
     const address=recipientGroup.addressToSave();
     if(address!==undefined)preferences.addresses={custom:address};
-    try {localStorage.setItem(STORAGE_KEY,JSON.stringify(preferences));return true;} catch {return false;}
+    return FlexPreferences.write(STORAGE_KEY,preferences);
   }
   const linkTemplates=FlexLinkTemplates.create(); // The templates opened from a share link (see link-templates.js).
   // What a type menu key stands for (see FlexTemplateChoice.resolve), the selected one by default: its template is then the

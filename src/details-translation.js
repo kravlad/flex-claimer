@@ -12,13 +12,16 @@
     // The element with the id.
     const $ = id => document.getElementById(id);
 
-    // The text the last translation replaced, or undefined while there is none to bring back. It lives only here: never in
-    // the draft, the address or the storage.
-    let original;
+    // The driver's text that the translation in the field replaced, or undefined while there is none to bring back, and
+    // that translation as the last one put it into the field. They live only here: never in the draft, the address or
+    // the storage (the translation is there only as the field's own text).
+    let original, translation;
 
-    // Sets the original text, undefined for none, and offers to bring it back while there is one.
-    function keepOriginal(text) {
+    // Sets the original text and the translation that replaces it, both undefined for none, and offers to bring the
+    // original back while there is one.
+    function keepOriginal(text, translated) {
       original = text;
+      translation = translated;
       $('restoreDetails').hidden = text === undefined;
     }
 
@@ -47,14 +50,14 @@
       const source = $('details').value, controller = new AbortController(), {signal} = controller;
       run = {source, controller};
       status.updating();
-      let translation;
+      let answer;
       try {
         const translator = await root.FlexTranslation.createTranslator({
-          from: language(), to: 'en', signal, onProgress: percent => status.progress(percent, signal),
+          from: language(), to: 'en', signal, onProgress: status.progress,
         });
         signal.throwIfAborted();
         status.updating();
-        translation = await root.FlexTranslation.translate(translator, source, signal);
+        answer = await root.FlexTranslation.translate(translator, source, signal);
       } catch {
         if (signal.aborted) return;
         endRun();
@@ -62,8 +65,9 @@
         return;
       }
       endRun();
-      keepOriginal(source);
-      replaceDetails(translation);
+      // The page's own unchanged translation is not another text: its original stays. A corrected one is another text.
+      keepOriginal(source === translation ? original : source, answer);
+      replaceDetails(answer);
     }
 
     // The click on "Restore original text": puts the original back in place of the translation, corrected or not. The focus
@@ -77,11 +81,12 @@
     }
 
     // Brings "Translate to English" up to date with the field and stops a translation of a text the field no longer
-    // holds; a blank field also drops the message of a failure. Called after every change of the details.
+    // holds, or of a field the template does not have (its input is disabled); a blank field also drops the message of a
+    // failure. Called after every change of the draft.
     function update() {
-      const details = $('details').value, blank = !details.trim();
+      const field = $('details'), blank = !field.value.trim();
       $('translateDetails').disabled = blank;
-      if (blank || run && details !== run.source) endRun();
+      if (blank || run && (field.disabled || field.value !== run.source)) endRun();
     }
 
     // Drops what belongs to the draft that "Clear" removes: the translation being made and the original text.

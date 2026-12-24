@@ -4,7 +4,7 @@ import unittest
 
 from playwright.sync_api import expect
 
-from helpers.email_translation import FAILED, EmailTranslationTestCase
+from helpers.email_translation import FAILED, FAILED_RU, EmailTranslationTestCase
 
 
 class EmailTranslationFailureTests(EmailTranslationTestCase):
@@ -45,7 +45,7 @@ class EmailTranslationFailureTests(EmailTranslationTestCase):
                 self.open_email(preferences={'language': 'ru'})
                 self.translator.set(createError='NetworkError')
                 self.button().click()
-                self.assert_status('Перевести на странице не удалось. Воспользуйся кнопкой «Открыть в Google Translate».')
+                self.assert_status(FAILED_RU)
                 self.page.locator('#language').select_option('en')
                 self.write('Later', 'Bye')
                 self.assert_closed(FAILED)
@@ -194,14 +194,15 @@ class EmailTranslationLanguageTests(EmailTranslationTestCase):
         self.assert_closed()
         self.assertEqual(self.translator.state('creates'), ['en-ru'])
 
-    def test_a_language_the_browser_cannot_translate_to_is_a_failure_only_at_a_tap(self):
+    def test_a_language_the_browser_cannot_translate_to_is_a_failure_at_the_choice_and_at_a_tap(self):
         """The button stays, and the message points to the Google Translate link."""
         self.open_email()
         self.translator.make_unavailable('en-es')
         self.button().click()
         self.assert_translation('[ru] Late', '[ru] Hello')
         self.choose_language('es')
-        self.assert_closed()
+        self.assert_closed(FAILED)
+        self.assertTrue(self.button().is_visible())
         self.button().click()
         self.assert_closed(FAILED)
         self.assertTrue(self.button().is_visible())

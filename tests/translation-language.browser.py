@@ -117,6 +117,21 @@ class TranslationLanguageTests(EmptyStartTestCase):
                         self.assertGreaterEqual(self.page.locator(f'#{picker}').bounding_box()['height'], 36)
                         self.assertTrue(self.page.locator(f'label[for="{picker}"]').is_visible())
 
+    def test_above_800px_the_tagline_shows_and_up_to_1000px_the_pickers_are_below_it(self):
+        """The pickers leave the first row instead of hiding the tagline, and the page does not scroll sideways."""
+        for language in ['en', 'ru']:
+            self.open_fresh({'language': language, 'translationLanguage': 'zh-Hant'})
+            for width in [800, 801, 900, 1000]:
+                with self.subTest(language, width=width):
+                    self.page.set_viewport_size({'width': width, 'height': 900})
+                    self.assertEqual(self.page.locator('.brand span:last-child').is_visible(), width > 800)
+                    overflow = 'document.documentElement.scrollWidth - document.documentElement.clientWidth'
+                    self.assertEqual(self.page.evaluate(overflow), 0)
+                    if width > 800:
+                        brand = self.page.locator('.brand').bounding_box()
+                        pickers = self.page.locator('.language-pickers').bounding_box()
+                        self.assertGreaterEqual(pickers['y'], brand['y'] + brand['height'])
+
 
 if __name__ == '__main__':
     unittest.main()

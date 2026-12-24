@@ -5,7 +5,7 @@ import unittest
 from playwright.sync_api import expect
 
 from helpers.details_translation import DetailsTranslationTestCase
-from helpers.email_translation import FAILED, UPDATING
+from helpers.email_translation import FAILED, FAILED_RU, UPDATING
 
 
 class DetailsTranslationFailureTests(DetailsTranslationTestCase):
@@ -56,7 +56,7 @@ class DetailsTranslationFailureTests(DetailsTranslationTestCase):
                 self.open_details(preferences={'language': 'ru'})
                 self.translator.set(createError='NetworkError')
                 self.details_button().click()
-                self.assert_details_status('Перевести на странице не удалось. Воспользуйся кнопкой «Открыть в Google Translate».')
+                self.assert_details_status(FAILED_RU)
                 self.page.locator('#language').select_option('en')
                 self.field().fill('Опоздал на час')
                 self.assert_details_status(FAILED)
@@ -143,7 +143,7 @@ class DetailsTranslationLayoutTests(DetailsTranslationTestCase):
         self.assert_details('[en] Опоздал')
         self.translator.set(createError='NetworkError')
         self.details_button().click()
-        self.assert_details_status('Перевести на странице не удалось. Воспользуйся кнопкой «Открыть в Google Translate».')
+        self.assert_details_status(FAILED_RU)
         self.assertEqual(self.page.evaluate('document.documentElement.scrollWidth - document.documentElement.clientWidth'), 0)
         field = self.field().bounding_box()
         for button in [self.details_button(), self.restore_button()]:

@@ -22,28 +22,33 @@
     return `https://translate.google.com/?${query}`;
   }
 
-  // The translation language: the stored code when the translation config section lists it, else its default.
-  const language = (stored, config) => config.languages.includes(stored) ? stored : config.defaultLanguage;
+  // Whether the code is one of the languages that the translation config section offers.
+  const isOffered = (code, config) => config.languages.includes(code);
+
+  // The translation language: the stored code when the translation config section offers it, else its default.
+  const language = (stored, config) => isOffered(stored, config) ? stored : config.defaultLanguage;
 
   // Whether the browser can translate on the page, i.e. has the Translator API.
   const supported = () => 'Translator' in root;
 
-  // Resolves to whether a translator of the pair can be made without a download, and so without the driver's tap;
-  // false when the browser cannot tell.
-  async function ready({from, to}) {
+  // Resolves to the browser's availability of the pair: 'available' (a translator needs no download, and so no tap of
+  // the driver), 'downloadable', 'downloading' or 'unavailable', which is also the answer when the browser cannot tell.
+  async function availability({from, to}) {
     try {
-      return await root.Translator.availability({sourceLanguage: from, targetLanguage: to}) === 'available';
+      return await root.Translator.availability({sourceLanguage: from, targetLanguage: to});
     } catch {
-      return false;
+      return 'unavailable';
     }
   }
 
   // Asks the browser for a translator of the pair and returns the promise of it. A download needs the driver's tap,
   // so the browser is asked within this call: nothing may be awaited before. onProgress gets the whole percent
-  // (0–100) of the download of the language model.
+  // (0–100) of the download of the language model, until signal aborts.
   function createTranslator({from, to, onProgress, signal}) {
-    // loaded is the downloaded fraction, 0 to 1.
-    const monitor = target => target.addEventListener('downloadprogress', event => onProgress(Math.floor(event.loaded * 100)));
+    // loaded is the downloaded fraction, 0 to 1. The browser may report a download also after an abort.
+    const monitor = target => target.addEventListener('downloadprogress', event => {
+      if (!signal?.aborted) onProgress(Math.floor(event.loaded * 100));
+    });
     // A Promise executor runs at once, and turns a synchronous throw into a rejection.
     return new Promise(resolve => resolve(root.Translator.create({sourceLanguage: from, targetLanguage: to, signal, monitor})));
   }
@@ -88,5 +93,5 @@
     return errors;
   }
 
-  root.FlexTranslation = {checkConfig, language, emailText, googleLink, supported, ready, createTranslator, translate};
+  root.FlexTranslation = {checkConfig, isOffered, language, emailText,googleLink, supported, availability, createTranslator, translate};
 })(window);

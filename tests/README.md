@@ -89,11 +89,11 @@ This runs, without installing npm dependencies:
 - the translation module tests (`translation.test.mjs`, loading `src/translation.js`: the Google Translate
   link (escaping, the Chinese codes, the name dropped as a whole word), the translation language and its
   default, the text of an email, the check of the `translation` section of `config.json`, and the calls to a
-  fake Translator API: support, readiness without a download, creation and download progress, and
+  fake Translator API: support, the availability of a language pair, creation and download progress, and
   translating line by line, with aborts and failures);
 - the preferences module tests (`preferences.test.mjs`, loading `src/preferences.js`: what is read from
-  storage, damaged values, wrong types and storage that throws, and a translation language that the config
-  does not list).
+  storage, damaged values, wrong types and storage that throws, a translation language that the config
+  does not list, and what is written: it reads back the same, and a storage that throws gives false).
 
 Browser checks use Python 3 and Playwright. Install Playwright in a virtual
 environment (`python -m pip install playwright`) and provide Chromium: the runner

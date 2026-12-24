@@ -8,6 +8,7 @@ from helpers.translator import FakeTranslator
 # What the status says while a translation is made and after a failure.
 UPDATING = 'Updating the translation…'
 FAILED = 'On-page translation is unavailable. Use “Open in Google Translate”.'
+FAILED_RU = 'Перевести на странице не удалось. Воспользуйся кнопкой «Открыть в Google Translate».'
 
 
 class EmailTranslationTestCase(EmptyStartTestCase):
