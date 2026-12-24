@@ -86,3 +86,32 @@
 
 `code-review`, `review-feedback`, `code-quality`, `investigation`; for fixes `dev-workflow`,
 `git-workflow`, `tdd`, `debugging`.
+
+## Review
+
+- Branch: `feat/translation`
+- Fixed point: `e90b84e`
+- Reviewed commit: `490e71d`
+- Fix decision: fix all confirmed findings (Standards S1–S8, Spec P1–P5); none rejected
+- Fix commits: `027303e`
+
+Findings and outcome:
+
+- S1: the functions of the fakes in the tests without a comment have one.
+- S2: the Russian message of a failure is one constant, `FAILED_RU`, in `tests/helpers/email_translation.py`.
+- S3, S4, S7: the email translation moved from `src/translation-controls.js` to
+  `src/email-translation.js`; its state is called `panel`, and a comment no longer says "translated email".
+- S5, S6: `FlexTranslation.isOffered` is the only check of an offered language, and `createTranslator`
+  reports no progress after an abort. Both translations still check the abort after it answers.
+- S8: `src/preferences.js` also writes the preferences.
+- P1: choosing a language the browser cannot translate to closes an open email translation with the message
+  of a failure; only a language that needs a download closes it silently.
+- P2: translating the page's own unchanged translation again keeps the driver's original text. A corrected
+  translation is another text and becomes the original, as before.
+- P3: the tagline is hidden only up to 800px, as before this work; from 801px to 1000px the pickers have a row
+  of their own. Tests check it; nobody looked at the page at these widths.
+- P4: the spec (#28) names the three modules of the controls.
+- P5: a template without "What happened" stops a details translation. This removes the risk named above.
+
+Checks after the fixes: the build passed without warnings; `node --test` 551/551; `tests/*.browser.py`
+383/383. The real Translator API stays untested.
