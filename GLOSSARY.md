@@ -57,6 +57,12 @@ follows its field even in an email with manual edits, until a manual edit change
 that part itself.
 _Avoid_: Live part, field text, placeholder
 
+**Reason**:
+A ground for the request that a template offers the driver to tick, such as traffic
+congestion or a minor delay. Each ticked reason adds its own paragraph to the email,
+and one email can give several.
+_Avoid_: Cause, parameter, option
+
 ### Translation
 
 **Translation language**:
