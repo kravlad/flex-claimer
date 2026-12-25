@@ -1,7 +1,8 @@
 # Template fields
 
 Fields appear when referenced in the active template's subject or body, including
-`if`/`unless` conditions. Comments and escaped expressions do not activate fields.
+`if`/`unless` conditions, unless a [checkbox](#checkboxes) hides every part that
+uses them. Comments and escaped expressions do not activate fields.
 
 A plain variable is optional; the `req:` prefix makes its field required:
 
@@ -19,13 +20,14 @@ Day (optional): {{weekday}}
 Route (required): {{req:route_id}}
 ```
 
-Each custom variable of the active template gets one text input labelled
-with its name. Repeated references share the same field. Names are case-sensitive,
+Each custom variable of the active template gets one field: a text input labelled
+with its name, or a [checkbox](#checkboxes) where the template declares one.
+Repeated references share the same field. Names are case-sensitive,
 start with a Latin letter, and can contain letters, digits, and underscores.
 Nested paths are not supported; names such as `this`, `true`, `if`, `lookup`,
 and `constructor` are reserved.
 
-The `req:` prefix works with standard and custom variables. If the same field has
+The `req:` prefix works with standard and custom text variables. If the same field has
 both plain and required references, it is required.
 
 `{{block}}` shows the date, start time, and end time as optional fields.
@@ -77,9 +79,62 @@ template is the current repository version. Values are kept while
 switching or editing templates in the current page; custom input values are not
 stored across page reloads.
 
+## Checkboxes
+
+The `check:` prefix before a custom variable in an `if` or `unless` condition
+makes its field a checkbox instead of a text input. An `if` condition holds while
+the box is ticked, an `unless` condition while it is not. One quoted text after
+the variable is the label of the checkbox:
+
+```handlebars
+{{#if any:check:traffic "Traffic congestion"}}
+There was heavy traffic congestion on the road.
+{{/if}}
+{{#if any:check:minor "Minor delay"}}
+The delay was no more than {{req:minutes "5"}} min.
+{{/if}}
+{{#if any:details}}
+{{details}}
+{{/if}}
+```
+
+Without a label (or with a blank one) the checkbox shows the name of the
+variable. A label that the app has a translation for, as the labels of the
+built-in templates do, is shown in the interface language; any other label is
+shown as written. Repeated references share the checkbox and may repeat or omit
+the label; different labels for one checkbox are rejected.
+
+A checkbox is declared only in conditions. These are template errors: a checkbox
+written into the text, as in `{{check:traffic}}`; `check:` on a standard
+variable; and a variable used both as a checkbox and as a text field.
+
+A checkbox has no default and is unticked until you tick it. "Clear" unticks it.
+When a template edit or another template turns a text field into a checkbox or a
+checkbox into a text field, the new field starts empty.
+
+A field used only in a part of the template that a checkbox hides (the `if` part
+of an unticked box, the `unless` part of a ticked one, or the `else` part of
+either) is not shown and not required, and keeps its value until it shows again.
+A field that is also used elsewhere stays shown, and a `req:` or `any:` on any of
+its references still applies. Conditions on text fields hide no fields.
+
+The `any:` prefix puts a field into a group of which at least one field must be
+filled in: a checkbox by ticking it, any other field with a value that is not
+only whitespace. All `any:` fields of the subject and body form one group; hidden
+fields do not count. It works with checkboxes, custom variables and standard
+variables, in conditions and in the text, and stands before `check:`, as in
+`any:check:traffic`. One reference cannot combine `req:` with `any:` or `check:`,
+but a text field may have `req:` in one reference and `any:` in another.
+
+With nothing in the group filled in, "Create email", the items that copy the email
+and "Share" do not send it; share links can still be copied. The form says "Tick a
+reason or fill in the details." when the group has both checkboxes and `details`,
+and "Fill in at least one of these fields." otherwise.
+
 ## Default values
 
-Add one quoted value after a variable to prefill its input:
+Add one quoted value after a variable to prefill its input (in a condition on a
+checkbox the quoted text is its label instead):
 
 ```handlebars
 Day: {{weekday "Monday"}}

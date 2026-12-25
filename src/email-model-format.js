@@ -4,7 +4,7 @@
 // build; it does not depend on email-model.js, which loads after it.
 (root => {
   'use strict';
-  const {derived, blockHelpers, baseVariable, validVariable, addedLineKinds} = root.FlexTemplating.forModel;
+  const {derived, blockHelpers, baseVariable, validVariable, isCheckbox, showsBody, fieldsOf, addedLineKinds} = root.FlexTemplating.forModel;
 
   const isString = value => typeof value === 'string';
   const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -162,8 +162,29 @@
     return {fields: [...json.fields], subject: mapParts(json.subject), body: mapParts(json.body), tail: mapParts(json.tail)};
   }
 
-  // serialize and readModel are what the email model needs: serialize writes the parts of a list (see partKinds) and
-  // readModel reads a serialized model back as a state {used, subject, main, tail, edited}, or returns null when it
-  // fails the check. checkModel and mapModelText are for the share link.
-  root.FlexEmailModelFormat = {serialize, readModel, checkModel, mapModelText};
+  // The given variable values with an empty one for each hidden field, for the lines the app adds: a field that a state
+  // (see readModel) references only in branches that conditions on checkboxes do not show for these values, as
+  // FlexTemplating.shownFields() hides it. A field without any reference left (the driver deleted it, say) is not hidden.
+  function withoutHidden(state, data) {
+    const shown = new Set(), hidden = new Set();
+    // Adds the fields the parts of a list reference to a set, those in the branches not shown to hidden.
+    const visit = (list, into) => {
+      for (const part of list) {
+        const name = part.type === 'value' ? part.name : part.param;
+        if (name) for (const field of fieldsOf(name)) into.add(field);
+        if (part.type !== 'block') continue;
+        const both = !isCheckbox(name), showsProgram = showsBody(part.helper, name, data[baseVariable(name)]);
+        visit(part.program, both || showsProgram ? into : hidden);
+        visit(part.inverse, both || !showsProgram ? into : hidden);
+      }
+    };
+    visit(state.subject, shown);
+    visit(state.main, shown);
+    return {...data, ...Object.fromEntries([...hidden].filter(field => !shown.has(field)).map(field => [field, '']))};
+  }
+
+  // serialize, readModel and withoutHidden are what the email model needs: serialize writes the parts of a list (see
+  // partKinds) and readModel reads a serialized model back as a state {used, subject, main, tail, edited}, or returns
+  // null when it fails the check. checkModel and mapModelText are for the share link.
+  root.FlexEmailModelFormat = {serialize, readModel, withoutHidden, checkModel, mapModelText};
 })(window);

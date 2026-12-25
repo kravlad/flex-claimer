@@ -26,7 +26,7 @@
   // The text of each element set by setUiText or setUiTextBy: a function that makes it in the current language,
   // called again on a language switch.
   const dynamicText = new Map();
-  const t = text => language === 'ru' ? (russian[text] ?? text) : text;
+  const t = text => language === 'ru' && Object.hasOwn(russian,text) ? russian[text] : text;
   // Fills the {key} placeholders of a translated text from values; a function replacer keeps "$" in a value literal.
   function format(text,values){return text.replace(/\{(\w+)\}/g,(match,key)=>Object.hasOwn(values,key)?values[key]:match);}
   function setUiText(id,source,suffix='') {
@@ -61,7 +61,7 @@
   // ?view=json or ?view=text shows the machine view of an agent link instead of the form; the form is not wired then.
   const machineFormat=FlexMachineView.format(location.search);
   if(machineFormat){FlexMachineView.show(machineFormat,{fragment:location.hash.slice(1),name:savedName(),builtins:defaults,emailText});return;}
-  const blockFields=FlexBlockFields.create({savedName,onEdit:fieldsChanged,t,setUiText}); // The fields of the form (see block-fields.js).
+  const blockFields=FlexBlockFields.create({savedName,onEdit:fieldsChanged,t,setUiText,setPlainText}); // The fields of the form (see block-fields.js).
   // The "To" rows of the form (see recipients.js), wired only here, past the machine view.
   const recipientGroup=FlexRecipients.create({config:config.recipients,savedAddress:()=>preferences.addresses?.custom??'',savePreferences,setUiText});
   recipientGroup.reset();
@@ -243,9 +243,9 @@
   for(const id of ['regenerate','resetEdits'])$(id).addEventListener('click',render);
   function validate(){
     setUiText('error','');
-    blockFields.checkRequired();
+    const groupError=blockFields.checkRequired();
     if(!$('blockForm').reportValidity()){
-      setUiText('error','Check the highlighted fields, then select “Create email”.');
+      setUiText('error',groupError?groupError:'Check the highlighted fields, then select “Create email”.');
       $('error').scrollIntoView({block:'center'});
       return false;
     }

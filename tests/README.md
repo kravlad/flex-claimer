@@ -21,6 +21,14 @@ This runs, without installing npm dependencies:
 - the old undelivered-package entries template tests (`template-old-issues.test.mjs`: the required
   `duration` field with its `six weeks` default, the period it names in the subject and in both
   sentences of the body, and no "two months" left);
+- the checkbox syntax tests (`template-checkboxes.test.mjs`: the `any:` and `check:` prefixes, a
+  condition on a checkbox holding only while it is ticked, every template error of checkboxes and
+  labels, the fields, labels and group that a template lists, the fields shown and required for
+  given ticks, whether the group is filled in, and the generated email when a field is hidden);
+- the built-in late-delivery reasons template tests (`late-reasons.test.mjs`: the subject, the email
+  body for every combination of the three reasons, the details and the start time, also as the email
+  model reads it, the minutes shown and required only with a minor delay, the group of reasons and
+  details, the checkbox labels, and the three removed templates);
 - the email model tests (`email-model.test.mjs`, loading `src/email-model-format.js` and
   `src/email-model.js`: a model without manual edits reads as the generated email for every
   built-in template, bound values following field changes after manual edits in, at the edge of
@@ -31,6 +39,9 @@ This runs, without installing npm dependencies:
   every edit of the built-in templates reading exactly as typed, serialized models (restored,
   checked, their text mapped, and manual text that hides the whitespace before or after it),
   plain text models and the empty model of an email without a template);
+- the email model checkbox tests (`email-model-checkboxes.test.mjs`: paragraphs that follow ticks,
+  also after manual edits and a serialized round trip, the added lines of hidden fields, and the
+  model reading as the generated email for every combination of ticks);
 - the edit range module tests (`edit-range.test.mjs`, loading `src/edit-range.js`: the edit range of
   an input from the selection the driver changed, and from comparing the texts when the selection
   does not explain the change);
@@ -48,6 +59,9 @@ This runs, without installing npm dependencies:
   machine view of a link: what it reads from a link and the templates (template choice, field
   defaults, missing fields, the mismatch warning and the removed type note; for a link without a
   template or with a damaged one no missing fields and no mismatch), `complete` and `problems`, and its JSON and text formatting);
+- the share link checkbox tests (`share-link-checkboxes.test.mjs`: ticks through an encoded and
+  decoded link, and the machine view of a template with checkboxes: the unfilled group as a problem,
+  hidden fields not reported as missing, and the mismatch warning following the ticks);
 - the short link module tests (`short-link.test.mjs`: each shortener's request and answer with a
   fake `fetch` and clock (the URL encoding of the long link, the spoo.me expiry from the lifetime,
   service errors read before the HTTP status, HTTP errors, unreadable answers and network errors),
@@ -131,6 +145,16 @@ draft in the address, and the check that no template is chosen):
   (compared with the page opened without a draft, also after a reload), the templates and the notice
   of a link gone for good, what stays in the browser's storage, template defaults filling the fields
   again, when it asks first and when it does not, a declined question, and Russian on a narrow screen.
+
+The checkboxes have their own files:
+
+- `late-reasons.browser.py`: the built-in late-delivery reasons template: its checkboxes and their
+  labels in both languages, the paragraphs they add, the minutes field, sending refused without a
+  reason by "Create email", "Copy text" and "Share", ticks in a share link and after manual edits,
+  "Clear", focus, and Russian on a narrow screen;
+- `checkbox-templates.browser.py`: checkboxes in a driver's own template: the labels, the messages of
+  an unfilled group, the template errors in the editor, a field whose kind the editor changes, and
+  saved, exported, imported and linked templates.
 
 The copy menu items that copy a link have their own file:
 

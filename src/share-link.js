@@ -262,6 +262,7 @@
   // The problems of the machine view. They are always English, whatever the interface language, so agents get stable text.
   const machineTexts = {
     missing: 'Required field “{key}” is empty.',
+    group: 'At least one of these fields must be ticked or filled in: {list}.',
     variables: 'The email still contains template variables: {list}.',
     noRecipient: 'No recipient is selected.',
     mismatch: 'The stored email differs from what the current template generates.',
@@ -288,18 +289,15 @@
     return root.FlexTemplating.leftVariables(text).filter(variable => variable !== '{{name}}');
   }
 
-  // What the machine view needs from a decoded link ({state, problems} as decode returns it), worked out from the link
-  // and the templates alone, as the form would open it: the template as openTemplate chooses it (a named template
-  // opens its text, its name aside) and the template's defaults for the fields the link does not carry. builtins are
-  // the built-in templates by key, emailText is the text FlexTemplating.email adds around a template, name is the
-  // saved name. The email is regenerated with the name as the stored email carries it (the placeholder, or none), so
-  // the sender's and the reader's names never count as a difference; an email edited by hand is not compared. The name
-  // is never missing: without a saved name the {{name}} placeholder stays for the agent to sign. Returns the input of
-  // machineOutput: {name, problems} for a link that could not be opened as a whole, else also the stored email, the
-  // missing required fields and mismatch (none and false for a link without a template, or with one openTemplate does
-  // not restore, as no template is chosen), and notes: ['typeRemoved'] when the template text of a type that no longer
-  // exists opened as the built-in “Other issue” template (no notes key otherwise: the 'templateUpdated' note stays out,
-  // as mismatch covers a changed template).
+  // What the machine view needs from a decoded link ({state, problems} from decode), from the link and the templates
+  // alone, as the form would open it: the template openTemplate chooses and its defaults for the fields the link lacks.
+  // builtins are the built-in templates by key, emailText is the text FlexTemplating.email adds around a template, name
+  // is the saved name. The email is regenerated with the name as the stored one carries it (the placeholder, or none),
+  // so the sender's and reader's names never differ; an edited email is not compared. The name is never missing: the
+  // agent may sign the {{name}} placeholder. Returns machineOutput's input: {name, problems} for a link not opened as a
+  // whole, else also the stored email, the empty required fields (missing) and mismatch (none and false without a
+  // template that opens), group (the shown any: fields, only when none is filled in and none is the name) and notes:
+  // ['typeRemoved'] when a removed type's text opened as “Other issue” ('templateUpdated' stays out: see mismatch).
   function machineInput({state: {template, fields = {}, edits, email}, problems}, {builtins, name, emailText}) {
     if (wholeLinkProblem(problems)) return {name, problems};
     const opened = template ? openTemplate(template, builtins) : {};
@@ -312,24 +310,24 @@
     for (const [field, value] of Object.entries(fields)) values[field] = fillName(value, storedSignature);
     values.name = storedSignature;
     const generated = root.FlexTemplating.email(active, values, emailText);
+    const shown = root.FlexTemplating.shownFields(active, values);
     return {
       ...result,
       ...opened.note === 'typeRemoved' && {notes: ['typeRemoved']},
-      missing: rules.required.filter(field => field !== 'name' && !(values[field] ?? '').trim()),
+      ...root.FlexTemplating.unfilledGroup(shown, values) && !shown.any.includes('name') && {group: shown.any},
+      missing: shown.required.filter(field => field !== 'name' && !(values[field] ?? '').trim()),
       mismatch: !!email && !edits && (generated.subject !== email.subject || generated.body !== email.body),
     };
   }
 
-  // The machine view of an agent link: the email stored in the link, with the saved name filling {{name}}
-  // (without one the placeholder stays), whether it is ready to send, and what keeps it from being ready.
-  // problems holds the problems of reading the link, as decode and openTemplate report them; noLink tells that the
-  // address holds no link at all. Without the email part the output is an empty email, and a link that was read
-  // names the generated email among the parts not restored. notes holds the ids of the notes (keys of texts.notes)
-  // the form would show for the link; each adds its text to the problems and does not change complete. missing holds the keys of the
-  // required fields left empty on the page that opened the link; mismatch tells that the stored email differs from
-  // what the current template generates, a warning that alone keeps the email complete. Returns plain data:
+  // The machine view of an agent link: the email stored in the link, the saved name filling {{name}} (else it stays),
+  // whether it is ready to send, and what keeps it from that. problems holds what decode and openTemplate report; noLink
+  // tells that the address holds no link. Without the email part the email is empty, and a link that was read names it
+  // among the parts not restored. notes are ids of texts.notes, each adding its text. missing holds the required fields
+  // left empty, group the fields of which none is filled in though one must be, mismatch whether the stored email differs
+  // from what the template generates; notes and mismatch are warnings that leave complete as it is. Returns plain data:
   // {to, subject, body, name, complete, problems}, the shape of "Copy as JSON object" plus three keys.
-  function machineOutput({email: storedEmail, name = '', noLink = false, problems: linkProblems = [], notes = [], missing = [], mismatch = false}) {
+  function machineOutput({email: storedEmail, name = '', noLink = false, problems: linkProblems = [], notes = [], missing = [], group = [], mismatch = false}) {
     const email = storedEmail ?? {to: [], subject: '', body: ''};
     const subject = fillName(email.subject, name), body = fillName(email.body, name);
     const problems = noLink ? [machineTexts.none] : [];
@@ -341,11 +339,12 @@
     if (parts.length) problems.push(describeParts(parts));
     for (const note of notes) problems.push(texts.notes[note]);
     for (const key of missing) problems.push(machineTexts.missing.replace('{key}', key));
+    if (group.length) problems.push(machineTexts.group.replace('{list}', group.map(key => `“${key}”`).join(', ')));
     const variables = leftVariables(`${subject}\n${body}`);
     if (variables.length) problems.push(machineTexts.variables.replace('{list}', variables.join(', ')));
     if (!email.to.length) problems.push(machineTexts.noRecipient);
     if (mismatch) problems.push(machineTexts.mismatch);
-    const complete = !missing.length && !variables.length && email.to.length > 0;
+    const complete = !missing.length && !group.length && !variables.length && email.to.length > 0;
     return {to: [...email.to], subject, body, name, complete, problems};
   }
 
