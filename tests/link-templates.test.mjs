@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {loadScripts} from './helpers/load-scripts.mjs';
+import {plain} from './helpers/values.mjs';
 
 const {FlexLinkTemplates} = loadScripts(['src/link-templates.js']);
-// The module's values come from another realm; a JSON round trip makes them comparable with deepEqual.
-const plain = value => JSON.parse(JSON.stringify(value));
 
 test('a new object holds no texts and no own template', () => {
   const linkTemplates = FlexLinkTemplates.create();

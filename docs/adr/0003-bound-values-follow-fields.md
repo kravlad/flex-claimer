@@ -7,10 +7,13 @@ bound value (a variable's value, a paragraph a condition shows, the lines the ap
 adds for the station, the details and the sign-off) follow its field at once, also
 in an email with manual edits, and the manual edits stay. A manual edit of a bound
 value itself unbinds that part: the driver's text stays and the field no longer
-changes it. A change of the template itself still keeps the email and offers
-"Update from template". Share links carry the bound values, so the email follows
-its fields for the recipient too. A button to drop the manual edits and rebuild the
-email from its template shows whenever the email has manual edits.
+changes it. When a manual edit removes a condition on a checkbox (see ADR 0006) and
+an added line would appear or go because of that, the line is unbound too: it keeps
+the text it had, so the edit changes only what the driver typed. A change of the
+template itself still keeps the email and offers "Update from template". Share links
+carry the bound values, so the email follows its fields for the recipient too. A
+button to drop the manual edits and rebuild the email from its template shows
+whenever the email has manual edits.
 
 ## Considered Options
 

@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {readTemplates} from './helpers/templates.mjs';
+import {emailText, plain} from './helpers/values.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const context = vm.createContext({});
@@ -15,9 +16,6 @@ for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/email-
 const templating = context.FlexTemplating;
 const emailModels = context.FlexEmailModel;
 const formats = context.FlexEmailModelFormat;
-const emailText = {overnight: 'overnight', endingAt: 'ending at', startingAt: 'starting at', stationLabel: 'Station:', detailsLabel: 'Details:', signoff: 'Thanks,'};
-// A plain copy of a result made in the test context, so deepEqual compares values, not prototypes.
-const plain = value => JSON.parse(JSON.stringify(value));
 const model = (subject, body, values) => emailModels.emailModel({subject, body}, values, emailText);
 const text = email => plain(email.text());
 

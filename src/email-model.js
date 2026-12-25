@@ -4,7 +4,7 @@
 (root => {
   'use strict';
   const {fields} = root.FlexTemplating;
-  const {serialize, readModel, withoutHidden} = root.FlexEmailModelFormat;
+  const {serialize, readModel, checkboxKeys, withoutHidden} = root.FlexEmailModelFormat;
   const {baseVariable, showsBody, emailData, subjectData, addedLines, addedText, splitStartComma} = root.FlexTemplating.forModel;
 
   // An email model: an email that remembers its bound values, so that they follow their fields after manual edits.
@@ -271,7 +271,7 @@
 
   // The model of a state (see emailModel above) whose bound values take raw field values by key (see emailData).
   function modelOf(state, values, emailText) {
-    let data = emailData(new Set(state.used), values, emailText);
+    let data = emailData(new Set(state.used), values, emailText, checkboxKeys(state));
     // The context of a part: the subject's variable values are one line, as FlexTemplating.email() writes them.
     const contextOf = part => ({data: part === 'subject' ? subjectData(data) : data, added: withoutHidden(state, data), emailText});
     return {
@@ -281,7 +281,7 @@
       },
       // Makes every bound value follow new raw field values; manual text stays.
       follow(newValues) {
-        data = emailData(new Set(state.used), newValues, emailText);
+        data = emailData(new Set(state.used), newValues, emailText, checkboxKeys(state));
       },
       // Applies a manual edit: the shown text of part ('subject' or 'body') from range.start to range.end becomes
       // range.text (range: {start, end, text}, as FlexEditRange.editRange returns it). An edit that changes nothing

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {loadScripts} from './helpers/load-scripts.mjs';
+import {plain} from './helpers/values.mjs';
 
 // Loads the module into its own realm with only the given web APIs, after the scripts the page loads
 // before it (template checks come from templating.js).
@@ -10,8 +11,6 @@ function load(apis) {
 }
 
 const ownTemplates = load({});
-// The module's values come from another realm; a JSON round trip makes them comparable with deepEqual.
-const plain = value => JSON.parse(JSON.stringify(value));
 
 test('menuKey prefixes the id with own:', () => {
   assert.equal(ownTemplates.menuKey('0123456789abcdef'), 'own:0123456789abcdef');

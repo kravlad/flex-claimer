@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {loadScripts} from './helpers/load-scripts.mjs';
+import {plain} from './helpers/values.mjs';
 
 // The module in a realm of its own, after the modules it reads at call time.
 const {FlexTemplateSet: templateSet} = loadScripts(['vendor/handlebars.min.js', 'src/templating.js', 'src/own-templates.js',
   'src/share-link.js', 'src/template-set.js']);
-// The module's values come from another realm; a JSON round trip makes them comparable with deepEqual.
-const plain = value => JSON.parse(JSON.stringify(value));
 const read = text => plain(templateSet.read(text));
 
 const firstId = '0123456789abcdef', secondId = 'fedcba9876543210', thirdId = '00000000ffffffff';

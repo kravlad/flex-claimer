@@ -5,13 +5,12 @@ import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {loadScripts} from './helpers/load-scripts.mjs';
 import {readTemplate} from './helpers/templates.mjs';
+import {plain} from './helpers/values.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const context = loadScripts(['vendor/handlebars.min.js', 'src/templating.js', 'src/email-model-format.js', 'src/email-model.js']);
 const templating = context.FlexTemplating;
 const {emailText} = JSON.parse(fs.readFileSync(path.join(root, 'config.json'), 'utf8'));
-// A plain copy of a result made in the test context, so deepEqual compares values, not prototypes.
-const plain = value => JSON.parse(JSON.stringify(value));
 
 // The built-in template that offers the reasons of a late delivery as checkboxes. The expected texts below are
 // those of its specification (issue #30).
@@ -38,12 +37,14 @@ const openingWithoutStart = [
   opening[0],
   'I am requesting a review of late-delivery entries affecting my standing for my block on October 1, 2026.',
 ];
+// The paragraph of a minor delay of at most the given number of minutes.
 const minorText = minutes => `The deliveries recorded as late had only a minor delay of no more than ${minutes} min. I request that you consider the very short duration of the delay.`;
 const trafficText = 'There was heavy traffic congestion on the road during my block. The delay it caused was beyond my control.';
 const nightText = [
   'The block took place during nighttime hours, when visibility and road conditions required additional caution. I drove as fast as was reasonably and safely possible while complying with traffic laws and maintaining appropriate safety precautions.',
   "Amazon's inaccurate delivery time estimates are not my responsibility. I cannot be expected to violate traffic regulations or compromise my safety to meet delivery deadlines that do not reasonably account for actual driving conditions, especially during nighttime hours.",
 ];
+// The paragraph that carries the driver's own details under their heading.
 const detailsText = details => `Additional circumstances:\n${details}`;
 const closing = [
   'Please review the applicable delivery deadlines and recorded delivery timestamps, and take these circumstances into account. I request that you remove the late-delivery entries from my delivery history and correct my standing.',
@@ -118,6 +119,7 @@ test('lateReasons: the reasons and the details form the group of which one must 
 });
 
 test('lateReasons: the group is unfilled without a tick or details, and one tick or the details fill it', () => {
+  // Whether the any: group of the fields that the template shows with these values still needs one filled in.
   const unfilled = values => templating.unfilledGroup(templating.shownFields(template, values), values);
   assert.equal(unfilled({date, start, minutes: '7'}), true);
   assert.equal(unfilled({details: ' \n ', minor: '', traffic: '', night: ''}), true);

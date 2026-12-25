@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {loadScripts} from './helpers/load-scripts.mjs';
+import {plain} from './helpers/values.mjs';
 
 // Loads the module into its own realm after the scripts the page loads before it (own template keys come
 // from own-templates.js, which needs templating.js).
@@ -10,8 +11,6 @@ function load() {
 }
 
 const templateChoice = load();
-// The module's values come from another realm; a JSON round trip makes them comparable with deepEqual.
-const plain = value => JSON.parse(JSON.stringify(value));
 
 test('trimmed returns the text with the subject and body trimmed and leaves the input unchanged', () => {
   const input = {subject: '  Late {{date}} ', body: '\nI was late.\n\n'};

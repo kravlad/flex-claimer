@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {loadScripts} from './helpers/load-scripts.mjs';
+import {emailText, plain} from './helpers/values.mjs';
 
 const context = loadScripts(['vendor/handlebars.min.js', 'src/templating.js', 'src/email-model-format.js', 'src/email-model.js']);
-const emailText = {overnight: 'overnight', endingAt: 'ending at', startingAt: 'starting at', stationLabel: 'Station:', detailsLabel: 'Details:', signoff: 'Thanks,'};
-// A plain copy of a result made in the test context, so deepEqual compares values, not prototypes.
-const plain = value => JSON.parse(JSON.stringify(value));
+// The email model of a template with the given body and a fixed subject.
 const model = (body, values) => context.FlexEmailModel.emailModel({subject: 'S', body}, values, emailText);
 
 test('a checkbox with another value than a ticked one hides its paragraph', () => {
@@ -13,6 +12,37 @@ test('a checkbox with another value than a ticked one hides its paragraph', () =
   assert.equal(email.text().body, 'Hi. None. Day.\n\nThanks,');
   email.follow({a: 'true', b: 'true'});
   assert.equal(email.text().body, 'Hi. Reason.\n\nThanks,');
+});
+
+test('a tick with spaces around it is no tick, in the model as in the generated email, also restored and followed', () => {
+  const template = {subject: 'S', body: '{{#if check:a "A"}}AAA {{req:m "5"}}{{/if}}B'};
+  const spaced = {a: ' true ', m: '5'};
+  const email = context.FlexEmailModel.emailModel(template, spaced, emailText);
+  assert.deepEqual(plain(email.text()), plain(context.FlexTemplating.email(template, spaced, emailText)));
+  assert.equal(email.text().body, 'B\n\nThanks,');
+  email.follow({a: 'true', m: '5'});
+  assert.equal(email.text().body, 'AAA 5B\n\nThanks,');
+  email.follow(spaced);
+  assert.equal(email.text().body, 'B\n\nThanks,');
+  assert.equal(context.FlexEmailModel.restoreModel(plain(email.toJSON()), spaced, emailText).text().body, 'B\n\nThanks,');
+});
+
+test('a text field with spaces around "true" is trimmed and printed', () => {
+  const template = {subject: 'S', body: 'Say {{word}}.{{#if word}} Yes.{{/if}}'};
+  for (const generated of [context.FlexEmailModel.emailModel(template, {word: ' true '}, emailText).text(), context.FlexTemplating.email(template, {word: ' true '}, emailText)]) {
+    assert.equal(generated.body, 'Say true. Yes.\n\nThanks,');
+  }
+});
+
+test('a serialized model whose bound value names a checkbox fails the check', () => {
+  const values = [{v: 'check:a'}, {v: 'any:check:a'}, {v: 'check:start', p: ', '}, {v: 'any:check:start', p: ', '}];
+  for (const value of values) {
+    for (const body of [[value], [{if: 'check:a', then: [], else: [value]}]]) {
+      const saved = {fields: ['a'], subject: [{t: 'S'}], body, tail: []};
+      assert.equal(context.FlexEmailModelFormat.checkModel(saved), null, JSON.stringify(body));
+      assert.equal(context.FlexEmailModel.restoreModel(saved, {a: 'true'}, emailText), null, JSON.stringify(body));
+    }
+  }
 });
 
 const filled = {station: 'DAX5', details: 'Late van', name: 'Ann'};

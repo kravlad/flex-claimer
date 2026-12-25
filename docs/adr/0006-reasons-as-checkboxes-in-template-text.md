@@ -20,7 +20,8 @@ share links and template sets carry only a template's subject and body.
 
 ## Consequences
 
-- A field used only inside the condition of an unticked checkbox is hidden and not
-  required.
+- A field used only in branches that conditions on checkboxes do not show is hidden and
+  not required: the `if` branch of an unticked checkbox, the `unless` branch of a ticked
+  one, and the `else` branch of either while its other branch shows.
 - The three templates this one replaces are gone: share links to their unedited text
   open without a template, and own templates made from them lose the link to their base.

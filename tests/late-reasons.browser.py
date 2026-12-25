@@ -25,6 +25,7 @@ class LateReasonsTestCase(BrowserTestCase):
     """BrowserTestCase with the built-in late-delivery template chosen and the block date filled. It holds no tests."""
 
     def setUp(self):
+        """Changes from the base setup's template to the late-delivery one; the date filled there stays."""
         super().setUp()
         self.choose('lateReasons')
 
@@ -35,6 +36,7 @@ class LateReasonsTestCase(BrowserTestCase):
 
 class LateReasonsFormTests(LateReasonsTestCase):
     def test_the_reasons_are_unticked_checkboxes_in_template_order_labelled_in_the_interface_language(self):
+        """Checked in both interface languages, by the visible rows and by the accessible names."""
         for language, labels in LABELS.items():
             with self.subTest(language):
                 self.page.locator('#language').select_option(language)
@@ -46,6 +48,7 @@ class LateReasonsFormTests(LateReasonsTestCase):
                     expect(box).not_to_be_checked()
 
     def test_each_ticked_reason_adds_its_paragraph_and_unticking_leaves_no_trace(self):
+        """Ticked out of order, the paragraphs keep template order; unticked, the body is as it was at the start."""
         body = self.page.locator('#body')
         untouched = body.input_value()
         for key in ('night', 'minor', 'traffic'):
@@ -61,9 +64,11 @@ class LateReasonsFormTests(LateReasonsTestCase):
         self.assertEqual(body.input_value(), untouched)
 
     def test_the_minutes_show_after_minor_delay_only_while_it_is_ticked_and_keep_a_typed_value(self):
+        """A hidden minutes field is also disabled and not required, and keeps what was typed for the next tick."""
         minutes = self.page.locator('#customFieldInput-minutes')
 
         def minutes_are_hidden():
+            """Checks that the minutes field is out of sight and cannot take part in sending."""
             expect(minutes).to_be_hidden()
             expect(minutes).to_be_disabled()
             self.assertFalse(minutes.evaluate('el => el.required'))
@@ -87,6 +92,7 @@ class LateReasonsSendingTests(LateReasonsTestCase):
     """The page has a Share button and keeps what Create email, Copy text and Share send."""
 
     def setUp(self):
+        """Replaces Share with a recorder and reloads so that the button shows, then fills the date and stubs the clipboard."""
         super().setUp()
         self.page.add_init_script('window.testShares = []; navigator.share = async data => { window.testShares.push(data.text); };')
         self.open_link(self.page, URL)
@@ -123,6 +129,7 @@ class LateReasonsSendingTests(LateReasonsTestCase):
             self.assertEqual(message, '')
 
     def test_sending_waits_until_a_reason_is_ticked_or_the_details_are_filled_in(self):
+        """A details field of only spaces counts as empty; the message also sits on the first checkbox."""
         for language, message in [('ru', 'Отметь причину или опиши, что произошло.'), ('en', 'Tick a reason or fill in the details.')]:
             with self.subTest(language):
                 self.page.locator('#language').select_option(language)
@@ -137,6 +144,7 @@ class LateReasonsSendingTests(LateReasonsTestCase):
         self.assert_sent('The gate was closed.')
 
     def test_the_form_submits_natively_again_once_another_field_fills_the_group(self):
+        """A group message left on a field would keep the browser from submitting."""
         # requestSubmit is the browser's own submit, which a message left on a field would block.
         submit = "window.testMailto = null; document.getElementById('blockForm').requestSubmit()"
         self.page.locator('#createEmail').click()
@@ -151,6 +159,7 @@ class LateReasonsStateTests(LateReasonsTestCase):
     """How the ticks live through a share link, manual edits, "Clear" and the layout."""
 
     def test_a_share_link_opens_in_a_fresh_page_with_the_same_ticks_minutes_and_email(self):
+        """The ticks of the opened link are live: unticking there removes the paragraph."""
         self.box('minor').check()
         self.box('night').check()
         self.page.locator('#customFieldInput-minutes').fill('12')
@@ -167,7 +176,35 @@ class LateReasonsStateTests(LateReasonsTestCase):
         page.locator('#customFieldInput-minor').uncheck()
         self.assertNotIn('minor delay', page.locator('#body').input_value())
 
+    def test_a_sender_named_true_shares_a_link_with_the_same_ticks(self):
+        """The name is the same text as a tick's value, which must not turn the tick into {{name}}."""
+        # Only a template that uses {{name}} shows the name input.
+        self.choose('custom')
+        self.page.locator('#templateBody').fill('{{name}}')
+        self.page.locator('#name').fill('true')
+        self.choose('lateReasons')
+        self.box('night').check()
+        self.stub_clipboard()
+        link = self.copied_by('copyShareLink')
+        page = self.new_page()
+        page.goto(link)
+        expect(page.locator('#customFieldInput-night')).to_be_checked()
+
+    def test_a_sender_named_true_passes_on_a_linked_tick_that_no_template_has_shown(self):
+        """The tick is passed on unshown, while the same text in the details is shared as the name."""
+        sender = self.new_page({'name': 'true'})
+        # The details are a text field, so the name in them still travels as {{name}}.
+        self.open_link(sender, self.make_link({'fields': {'night': 'true', 'details': 'true'}}))
+        self.stub_clipboard(sender)
+        self.copy_action('copyShareLink', sender)
+        sender.wait_for_function('window.testCopied !== undefined')
+        self.open_link(self.page, sender.evaluate('window.testCopied'))
+        self.choose('lateReasons')
+        expect(self.box('night')).to_be_checked()
+        expect(self.page.locator('#details')).to_have_value('{{name}}')
+
     def test_ticking_and_unticking_after_a_manual_edit_keeps_the_edit(self):
+        """The driver's own line stays while the paragraphs around it come and go."""
         body = self.page.locator('#body')
         self.box('traffic').check()
         # Typed at the end of the body: fill() would replace the whole body, which unbinds every paragraph.
@@ -184,6 +221,7 @@ class LateReasonsStateTests(LateReasonsTestCase):
         self.assertNotIn(PARAGRAPHS['night'], body.input_value())
 
     def test_clear_asks_after_a_tick_alone_and_unticks(self):
+        """A tick counts as something to lose, so the confirmation appears and the reasons come back unticked."""
         self.open_link(self.page, URL)
         self.choose('lateReasons')
         asked = self.answer_dialogs('')
@@ -196,6 +234,7 @@ class LateReasonsStateTests(LateReasonsTestCase):
         self.assertNotIn(PARAGRAPHS['traffic'], self.page.locator('#body').input_value())
 
     def test_a_toggled_checkbox_keeps_the_focus(self):
+        """Toggled from the keyboard, both ways: the redrawn fields must not move the focus away."""
         box = self.box('minor')
         box.focus()
         for ticked in (True, False):
@@ -204,6 +243,7 @@ class LateReasonsStateTests(LateReasonsTestCase):
             expect(box).to_be_focused()
 
     def test_the_checkboxes_fit_a_narrow_screen_in_russian(self):
+        """At 360 pixels, with the minutes shown, the page does not scroll sideways."""
         self.page.set_viewport_size({'width': 360, 'height': 740})
         self.page.locator('#language').select_option('ru')
         self.box('minor').check()

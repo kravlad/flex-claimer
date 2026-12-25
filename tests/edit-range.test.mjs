@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {loadScripts} from './helpers/load-scripts.mjs';
+import {plain} from './helpers/values.mjs';
 
 const editRanges = loadScripts(['src/edit-range.js']).FlexEditRange;
-// The module's values come from another realm; a JSON round trip makes them comparable with deepEqual.
-const plain = value => JSON.parse(JSON.stringify(value));
 
 test('the edit range of an input comes from the selection the driver changed', () => {
   const range = (...args) => plain(editRanges.editRange(...args));

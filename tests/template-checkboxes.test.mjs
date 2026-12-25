@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {loadScripts} from './helpers/load-scripts.mjs';
+import {emailText, plain} from './helpers/values.mjs';
 
 const context = loadScripts(['vendor/handlebars.min.js', 'src/templating.js']);
 const templating = context.FlexTemplating;
-// A plain copy of a result made in the test context, so deepEqual compares values, not prototypes.
-const plain = value => JSON.parse(JSON.stringify(value));
 
 test('any: is accepted on custom and standard variables, in text and in conditions, and renders the plain value', () => {
   const source = '{{any:day "Monday"}} {{any:station}} {{any:block}}{{#if any:day}} yes{{/if}}{{#unless any:station}} no{{/unless}}';
@@ -137,7 +136,6 @@ for (const [name, body, values, unfilled] of [
   });
 }
 
-const emailText = {overnight: 'overnight', endingAt: 'ending at', startingAt: 'starting at', stationLabel: 'Station:', detailsLabel: 'Details:', signoff: 'Thanks,'};
 const all = {station: 'DAX5', details: 'Late van', name: 'Ann'};
 for (const [name, body, values, expected] of [
   ['hidden details add no line', 'Hi.{{#if check:a}}{{#if details}} x{{/if}}{{/if}}', all, 'Hi.\n\nThanks,'],
@@ -146,6 +144,7 @@ for (const [name, body, values, expected] of [
   ['a hidden name does not sign the email', 'Hi.{{#if check:a}}{{#if name}} x{{/if}}{{/if}}', all, 'Hi.\n\nThanks,'],
   ['a shown name signs the email', 'Hi.{{#if check:a}}{{#if name}} x{{/if}}{{/if}}', {...all, a: 'true'}, 'Hi. x\n\nThanks,\nAnn'],
   ['details used elsewhere too keep their line', 'Hi.{{#if check:a}}{{#if details}} x{{/if}}{{/if}}{{#if details}} y{{/if}}', all, 'Hi. y\n\nDetails:\nLate van\n\nThanks,'],
+  ['a tick with spaces around it is no tick', '{{#if check:a "A"}}AAA {{req:m "5"}}{{/if}}B', {a: ' true ', m: '5'}, 'B\n\nThanks,'],
 ]) {
   test(`the generated email with checkboxes: ${name}`, () => {
     assert.deepEqual(plain(templating.email({subject: 'S', body}, values, emailText)), {subject: 'S', body: expected});

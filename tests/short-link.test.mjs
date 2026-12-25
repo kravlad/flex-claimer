@@ -4,15 +4,13 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {loadScripts} from './helpers/load-scripts.mjs';
+import {plain} from './helpers/values.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 // Loads the module into its own realm with only the given web APIs.
 function load(apis) {
   return loadScripts(['src/short-link.js'], apis).FlexShortLink;
 }
-
-// Values from the module's realm are compared as plain JSON data.
-const plain = value => JSON.parse(JSON.stringify(value));
 
 // A fake fetch that records each request and answers from the given list in order: a Response-like object is
 // returned, an Error is rejected. Only the network boundary is faked; the module reads ok, status and json().

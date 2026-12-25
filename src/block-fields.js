@@ -20,19 +20,6 @@
   // fields for any other. The build reads the table to check their translations.
   const texts = {reason: 'Tick a reason or fill in the details.', fields: 'Fill in at least one of these fields.'};
 
-  // The raw value an input holds: FlexTemplating.ticked for a ticked checkbox, '' for an unticked one, and the text
-  // of any other input.
-  function valueOf(input) {
-    if (input.type !== 'checkbox') return input.value;
-    return input.checked ? root.FlexTemplating.ticked : '';
-  }
-
-  // Puts a raw value (see valueOf) into an input: a checkbox is ticked only for exactly FlexTemplating.ticked.
-  function setValue(input, value) {
-    if (input.type === 'checkbox') input.checked = value === root.FlexTemplating.ticked;
-    else input.value = value;
-  }
-
   // Wires the fields with deps (see the header comment) and returns {show, values, isEdited, edited, entered,
   // restore, checkRequired, reset}. Call it once, after the form's elements exist; the fields are laid out by show().
   function create({savedName, onEdit, t, setUiText, setPlainText}) {
@@ -45,6 +32,9 @@
     // The keys of the fields edited by the driver or set by a share link, in the order they were first edited; a saved
     // name is among them from the start (see reset).
     const editedFields = new Set();
+    // The custom keys a share link restored that no template has placed yet: only their text inputs may hold a tick.
+    // Once a template places a field as text, its value is text.
+    const linkKeys = new Set();
     // The template of the last show(), whose field rules layout() applies.
     let shownTemplate;
     // The input that checkRequired() last gave the group message, if it did.
@@ -59,7 +49,7 @@
       editedFields.add(key);
       event.target.setCustomValidity('');
       groupInput?.setCustomValidity('');
-      if (event.target.type === 'checkbox') layout();
+      if (kindOf(event.target).relayouts) layout();
       onEdit();
     }
 
@@ -80,23 +70,51 @@
       return [label];
     }
 
-    // Makes the field of a custom variable, a checkbox or a labelled text input, at the end of #customFields.
-    function addCustomField(key, checkbox = false) {
+    // What differs between the two kinds of field, by kind, which is also the input type of a custom field:
+    //   parts(key, input)    the elements inside the field of a custom variable
+    //   read(input)          the raw value: the text of a text input; FlexTemplating.ticked for a ticked checkbox and
+    //                        '' for an unticked one
+    //   write(input, value)  puts a raw value into the input; a checkbox is ticked only for exactly
+    //                        FlexTemplating.ticked
+    //   marked               whether the field has a "required/optional" marker
+    //   relayouts            whether a change of the field lays the fields out again
+    const kinds = {
+      text: {
+        parts: textParts, marked: true, relayouts: false,
+        read: input => input.value,
+        write: (input, value) => { input.value = value; },
+      },
+      checkbox: {
+        parts: checkboxParts, marked: false, relayouts: true,
+        read: input => input.checked ? root.FlexTemplating.ticked : '',
+        write: (input, value) => { input.checked = value === root.FlexTemplating.ticked; },
+      },
+    };
+    // The kind of an input: every input that is not a checkbox is a text one.
+    const kindOf = input => kinds[input.type === 'checkbox' ? 'checkbox' : 'text'];
+    // The raw value an input holds.
+    const valueOf = input => kindOf(input).read(input);
+    // Puts a raw value into an input.
+    const setValue = (input, value) => kindOf(input).write(input, value);
+
+    // Makes the field of a custom variable, of the given kind, at the end of #customFields.
+    function addCustomField(key, kind = 'text') {
       const field = element('div', {class: 'field custom-field'});
-      const input = element('input', {type: checkbox ? 'checkbox' : 'text', id: `customFieldInput-${key}`, 'data-field-key': key});
-      field.append(...(checkbox ? checkboxParts : textParts)(key, input));
+      const input = element('input', {type: kind, id: `customFieldInput-${key}`, 'data-field-key': key});
+      field.append(...kinds[kind].parts(key, input));
       $('customFields').append(field);
       input.addEventListener('input', fieldChanged);
       fieldInputs.set(key, input);
     }
 
-    // Replaces a custom field whose kind the template changed (text ↔ checkbox). Only a ticked value (of a share link,
-    // which sets a text input before the first show()) is carried over, into a checkbox; in every other case the new
-    // input starts empty and counts as not edited. place() puts it in its place.
-    function changeKind(input, checkbox) {
-      const key = input.dataset.fieldKey, ticked = checkbox && input.value === root.FlexTemplating.ticked;
+    // Replaces a custom field whose kind the template changed (text ↔ checkbox). Only a ticked value of a share link
+    // that no template has placed yet (fromLink) is carried over, into a checkbox; in every other case, also for the
+    // same text typed by the driver, the new input starts empty and counts as not edited. place() puts it in its place.
+    function changeKind(input, kind, fromLink) {
+      const key = input.dataset.fieldKey;
+      const ticked = kind === 'checkbox' && fromLink && input.value === root.FlexTemplating.ticked;
       input.closest('.field').remove();
-      addCustomField(key, checkbox);
+      addCustomField(key, kind);
       if (ticked) setValue(fieldInputs.get(key), root.FlexTemplating.ticked);
       else editedFields.delete(key);
     }
@@ -105,9 +123,10 @@
     // names the checkboxes.
     function place({visible, checkboxes}) {
       for (const key of visible.filter(key => !fieldIds.includes(key))) {
-        const checkbox = key in checkboxes, input = fieldInputs.get(key);
-        if (!input) addCustomField(key, checkbox);
-        else if ((input.type === 'checkbox') !== checkbox) changeKind(input, checkbox);
+        const checkbox = key in checkboxes, kind = checkbox ? 'checkbox' : 'text';
+        const input = fieldInputs.get(key), fromLink = linkKeys.delete(key);
+        if (!input) addCustomField(key, kind);
+        else if (kindOf(input) !== kinds[kind]) changeKind(input, kind, fromLink);
         $('customFields').append(fieldInputs.get(key).closest('.field'));
         if (checkbox && checkboxes[key]) setUiText(`customFieldLabel-${key}`, checkboxes[key]);
         else if (checkbox) setPlainText(`customFieldLabel-${key}`, key);
@@ -130,7 +149,7 @@
         input.required = visible && requiredFields.has(key);
         if (visible && !editedFields.has(key)) setValue(input, rules.defaults[key] ?? '');
         input.setCustomValidity('');
-        if (input.type === 'checkbox') continue;
+        if (!kindOf(input).marked) continue;
         const requirementId = fieldIds.includes(key) ? `${key}Requirement` : `customFieldRequirement-${key}`;
         setUiText(requirementId, input.required ? '· required' : '· optional');
       }
@@ -158,10 +177,15 @@
     }
 
     // The edited fields as key → current value, in the order they were edited, without the name: what a share link
-    // carries, as the sender's name never travels.
-    function edited() {
+    // carries, as the sender's name never travels. textValue rewrites the values of text fields; the value of a
+    // checkbox, also a link's tick that no template has placed yet, is not text and stays as it is.
+    function edited(textValue = text => text) {
       const keys = [...editedFields].filter(key => key !== 'name');
-      return Object.fromEntries(keys.map(key => [key, valueOf(fieldInputs.get(key))]));
+      return Object.fromEntries(keys.map(key => {
+        const input = fieldInputs.get(key), value = valueOf(input);
+        const tick = kindOf(input) === kinds.checkbox || (linkKeys.has(key) && value === root.FlexTemplating.ticked);
+        return [key, tick ? value : textValue(value)];
+      }));
     }
 
     // Whether the driver or a share link entered a value: an edited field is not empty (after trim). The name does not
@@ -170,10 +194,12 @@
       return Object.values(edited()).some(value => value.trim() !== '');
     }
 
-    // Sets a field of a share link: makes the custom input if there is none and marks the field edited.
+    // Sets a field of a share link: makes the custom input if there is none, marks the field edited and notes a custom
+    // one in linkKeys.
     function restore(key, value) {
       if (!fieldInputs.has(key)) addCustomField(key);
       editedFields.add(key);
+      if (!fieldIds.includes(key)) linkKeys.add(key);
       setValue(fieldInputs.get(key), value);
     }
 
@@ -208,6 +234,7 @@
       }
       $('name').value = savedName();
       editedFields.clear();
+      linkKeys.clear();
       if (savedName()) editedFields.add('name');
     }
 

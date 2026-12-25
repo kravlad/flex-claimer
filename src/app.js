@@ -270,7 +270,7 @@
   // fingerprint while it equals the built-in text and as its text otherwise; with an own template (stored, or opened from
   // a share link) selected it travels as its name, id (the stored template's, or the one the opened link carried, if any)
   // and text under FlexShareLink.ownTemplateKey, without its base; with no template chosen the state has no template
-  // part. Only touched fields travel, and the sender's name is replaced with {{name}} in field values, edits and the
+  // part. Only touched fields travel, and the sender's name is replaced with {{name}} in text field values, edits and the
   // email; the name and language never travel.
   function shareState(){
     const key=$('type').value,active=workingTemplate,choice=templateChoice(),{builtin}=choice;
@@ -278,7 +278,7 @@
     const template=!active?undefined:choice.name!==undefined?{key:FlexShareLink.ownTemplateKey,name:choice.name,...id&&{id},subject:active.subject,body:active.body}:
       FlexTemplateChoice.same(active,builtin)?{key,builtin:FlexShareLink.fingerprint(builtin.subject,builtin.body)}:{key,subject:active.subject,body:active.body};
     const withoutName=text=>FlexShareLink.replaceName(text,$('name').value);
-    const fields=Object.fromEntries(Object.entries(blockFields.edited()).map(([key,value])=>[key,withoutName(value)]));
+    const fields=blockFields.edited(withoutName);
     const subject=withoutName($('subject').value),body=withoutName($('body').value);
     const state={...template&&{template},fields};
     if(email.edited){

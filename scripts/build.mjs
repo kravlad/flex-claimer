@@ -120,12 +120,12 @@ function parseTemplate(file, ru) {
   const problem = check(template.subject || '', template.body);
   if (problem) errors.push(`${file}: template: ${problem.message}${problem.detail}`);
   for (const key of ['label', 'hint']) {
-    if (template[key] && ru && !(template[key] in ru)) warnings.push(`${file}: ${key} has no Russian translation in translations/ru.json`);
+    if (template[key] && ru && !Object.hasOwn(ru, template[key])) warnings.push(`${file}: ${key} has no Russian translation in translations/ru.json`);
   }
   // Checkbox labels are read only from a template that passed the check; a checkbox without a label shows its name.
   if (!problem && ru) {
     for (const label of Object.values(templateFields(template.subject || '', template.body).checkboxes)) {
-      if (label && !(label in ru)) warnings.push(`${file}: checkbox label "${label}" has no Russian translation in translations/ru.json`);
+      if (label && !Object.hasOwn(ru, label)) warnings.push(`${file}: checkbox label "${label}" has no Russian translation in translations/ru.json`);
     }
   }
   return template;
@@ -156,7 +156,7 @@ for (const file of templateFiles) {
   keyFiles[key] = file;
   templates[key] = parseTemplate(file, ru);
 }
-const untranslatedGroups = new Set(Object.values(templates).map(template => template?.group).filter(group => group && ru && !(group in ru)));
+const untranslatedGroups = new Set(Object.values(templates).map(template => template?.group).filter(group => group && ru && !Object.hasOwn(ru, group)));
 for (const group of untranslatedGroups) warnings.push(`group "${group}" has no Russian translation in translations/ru.json`);
 
 // The page's UI texts (see scripts/ui-strings.mjs): the markup of src/index.html, the literals the page scripts

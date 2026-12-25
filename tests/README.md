@@ -109,6 +109,9 @@ This runs, without installing npm dependencies:
   storage, damaged values, wrong types and storage that throws, a translation language that the config
   does not list, and what is written: it reads back the same, and a storage that throws gives false).
 
+The Node tests share `tests/helpers/values.mjs` (a plain copy of a result of the test context, and the words
+of the generated email).
+
 Browser checks use Python 3 and Playwright. Install Playwright in a virtual
 environment (`python -m pip install playwright`) and provide Chromium: the runner
 uses system `chromium` or `chromium-browser` when available, otherwise install
