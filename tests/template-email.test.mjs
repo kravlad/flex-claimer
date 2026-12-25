@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {loadScripts} from './helpers/load-scripts.mjs';
+import {emailText} from './helpers/values.mjs';
 
 const context = loadScripts(['vendor/handlebars.min.js', 'src/templating.js']);
 const templating = context.FlexTemplating;
-const emailText = {overnight: 'overnight', endingAt: 'ending at', startingAt: 'starting at', stationLabel: 'Station:', detailsLabel: 'Details:', signoff: 'Thanks,'};
 const email = (subject, body, values) => ({...templating.email({subject, body}, values, emailText)});
 
 test('email writes the date and times in US English and joins them into block', () => {

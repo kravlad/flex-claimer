@@ -1,23 +1,52 @@
 // Email template checking and rendering with Handlebars, shared by the page and build.
 // Standard/custom variables support req: and one quoted default, e.g. {{weekday "Monday"}}.
 // req:block requires date, start and end; req:blockStart requires date and start; set defaults on those individual fields.
+// any: marks standard/custom variables of which at least one must be filled in. check:, only in a condition on a custom
+// variable, makes its field a checkbox, with one optional quoted label: {{#if any:check:traffic "Traffic congestion"}}.
 (root => {
   'use strict';
   const variables = ['date', 'start', 'end', 'block', 'blockStart', 'station', 'name', 'details'];
   // The derived variables and the fields each one is made of; a derived variable is never a field itself.
   const derived = {block: ['date', 'start', 'end'], blockStart: ['date', 'start']};
   const blockHelpers = ['if', 'unless'];
-  const baseVariable = name => name.startsWith('req:') ? name.slice(4) : name;
+  // Every prefix a variable may have; nothing else combines: any:req:x leaves req:x, which is no valid name.
+  const prefixes = ['req:', 'any:check:', 'any:', 'check:'];
+  // A reference as written, read into the variable it names, without its prefix (key), and what its prefix tells:
+  // whether it is required (req:), in the any: group and a checkbox (check:).
+  function parseReference(name) {
+    const prefix = prefixes.find(candidate => name.startsWith(candidate)) ?? '';
+    return {key: name.slice(prefix.length), required: prefix === 'req:', any: prefix.startsWith('any:'), checkbox: prefix.endsWith('check:')};
+  }
+  // The variable a reference names, and whether the reference makes its field a checkbox.
+  const baseVariable = name => parseReference(name).key;
+  const isCheckbox = name => parseReference(name).checkbox;
+  // The raw value of a ticked checkbox: any other one is unticked.
+  const ticked = 'true';
   const reservedNames = new Set(['this', 'true', 'false', 'null', 'undefined', 'prototype', ...Object.getOwnPropertyNames(Object.prototype), ...Object.keys(root.Handlebars.helpers)]);
   const validVariable = name => /^[A-Za-z][A-Za-z0-9_]*$/.test(baseVariable(name)) && !reservedNames.has(baseVariable(name));
 
-  // Visit statements in source order, including both branches of conditions.
-  function* statements(program) {
+  // The value a reference as written gives a condition: a checkbox that is not ticked counts as empty.
+  const conditionValue = (name, value) => isCheckbox(name) && value !== ticked ? '' : value;
+  // Whether an {{#if}} or {{#unless}} condition (helper) on a reference with the given value shows its body, not its else.
+  const showsBody = (helper, name, value) => Boolean(conditionValue(name, value)) === (helper === 'if');
+  // Which branches of such a condition a checkbox lets through, as {program, inverse}: only the one the condition
+  // shows. A condition on a text field lets both through.
+  function letThrough(helper, name, value) {
+    const both = !isCheckbox(name), shows = showsBody(helper, name, value);
+    return {program: both || shows, inverse: both || !shows};
+  }
+
+  // Visit statements in source order, including both branches of conditions. With raw field values by key, skip the
+  // branch that a condition on a checkbox does not show; both branches of conditions on text fields stay.
+  function* statements(program, values = null) {
     for (let index = 0; index < program.body.length; index++) {
       const node = program.body[index];
       yield {node, body: program.body, index};
-      if (node.program) yield* statements(node.program);
-      if (node.inverse) yield* statements(node.inverse);
+      if (node.type !== 'BlockStatement') continue;
+      const name = node.params[0]?.original;
+      const through = values ? letThrough(node.path.original, name, values[baseVariable(name)]) : {program: true, inverse: true};
+      if (node.program && through.program) yield* statements(node.program, values);
+      if (node.inverse && through.inverse) yield* statements(node.inverse, values);
     }
   }
 
@@ -35,10 +64,20 @@
     return true;
   }
 
+  // The label a condition gives its checkbox, '' for none: a blank label counts as none.
+  const labelOf = node => node.params[1]?.value.trim() ? node.params[1].value : '';
+
   // Returns null for valid sources, or {message, detail} for the first problem.
-  // Checking the subject and body together also detects conflicting defaults.
+  // Checking the subject and body together also detects a variable used as two kinds of field and conflicting
+  // defaults or labels.
   function check(...sources) {
-    const defaults = new Map();
+    const defaults = new Map(), checkboxes = new Map(), labels = new Map();
+    // Whether a reference makes its variable another kind of field, checkbox or text, than the references before it.
+    const mixes = name => {
+      const key = baseVariable(name);
+      if (!checkboxes.has(key)) checkboxes.set(key, isCheckbox(name));
+      return checkboxes.get(key) !== isCheckbox(name);
+    };
     for (const source of sources) {
       let ast;
       try {
@@ -58,6 +97,8 @@
         if (node.type === 'MustacheStatement' && node.path.type === 'PathExpression' && !node.hash &&
             (!node.params.length || (node.params.length === 1 && node.params[0].type === 'StringLiteral'))) {
           if (!validVariable(node.path.original)) return {message: 'Invalid variable name: ', detail: opening(node)};
+          if (isCheckbox(node.path.original)) return {message: 'Checkbox outside a condition: ', detail: opening(node)};
+          if (mixes(node.path.original)) return {message: 'Both a checkbox and a text field: ', detail: baseVariable(node.path.original)};
           if (node.params.length) {
             const key = baseVariable(node.path.original), value = node.params[0].value;
             if (!validDefault(key, value)) return {message: 'Invalid default value: ', detail: opening(node)};
@@ -66,8 +107,15 @@
           }
           continue;
         }
-        if (node.type === 'BlockStatement' && blockHelpers.includes(node.path.original) && node.params.length === 1 && !node.hash && node.params[0].type === 'PathExpression') {
-          if (!validVariable(node.params[0].original)) return {message: 'Invalid variable name: ', detail: opening(node)};
+        if (node.type === 'BlockStatement' && blockHelpers.includes(node.path.original) && !node.hash && node.params[0]?.type === 'PathExpression' &&
+            (node.params.length === 1 || (node.params.length === 2 && isCheckbox(node.params[0].original) && node.params[1].type === 'StringLiteral'))) {
+          const [{original: name}] = node.params;
+          if (!validVariable(name)) return {message: 'Invalid variable name: ', detail: opening(node)};
+          if (isCheckbox(name) && variables.includes(baseVariable(name))) return {message: 'Checkbox on a standard variable: ', detail: opening(node)};
+          if (mixes(name)) return {message: 'Both a checkbox and a text field: ', detail: baseVariable(name)};
+          const key = baseVariable(name), label = labelOf(node);
+          if (label && labels.has(key) && labels.get(key) !== label) return {message: 'Conflicting checkbox labels: ', detail: key};
+          if (label) labels.set(key, label);
           continue;
         }
         return {message: 'Template error: ', detail: opening(node)};
@@ -83,10 +131,12 @@
     return comma ? {text: text.slice(0, comma.index), comma: comma[0]} : {text, comma: ''};
   }
 
-  // Defaults initialize form fields; they never replace an explicitly empty value.
+  // Defaults initialize form fields and labels name checkboxes; neither is part of the text. Defaults never replace an
+  // explicitly empty value.
   function render(source, data, {omitEmptyStartComma = false} = {}) {
     const ast = root.Handlebars.parse(source);
     for (const {node, body, index} of statements(ast)) {
+      if (node.type === 'BlockStatement') node.params = node.params.slice(0, 1);
       if (node.type !== 'MustacheStatement') continue;
       node.params = [];
       if (omitEmptyStartComma && !data.start && baseVariable(node.path.original) === 'start') {
@@ -98,7 +148,7 @@
       }
     }
     const values = {...data};
-    for (const [key, value] of Object.entries(data)) values[`req:${key}`] = value;
+    for (const [key, value] of Object.entries(data)) for (const prefix of prefixes) values[prefix + key] = conditionValue(prefix + key, value);
     return root.Handlebars.compile(ast, {noEscape: true})(values);
   }
 
@@ -109,14 +159,23 @@
     return false;
   }
 
-  // Inspect validated sources, including conditions but excluding comments.
+  // The fields a reference as written uses: its variable, or the fields a derived variable is made of.
+  function fieldsOf(name) {
+    const key = baseVariable(name);
+    return Object.hasOwn(derived, key) ? derived[key] : [key];
+  }
+
+  // Inspect validated sources, including conditions but excluding comments, whatever the fields hold: the keys of the
+  // visible and the required fields in form order, the default values and the checkbox labels ('' for none) by key, and
+  // the keys marked any: (at least one of them must be filled in) in order of first appearance.
   function fields(...sources) {
-    const used = new Set(), required = new Set(), defaults = Object.create(null);
+    const used = new Set(), required = new Set(), any = new Set(), defaults = Object.create(null), checkboxes = Object.create(null);
     const add = name => {
-      const key = baseVariable(name);
-      for (const field of Object.hasOwn(derived, key) ? derived[key] : [key]) {
+      const reference = parseReference(name);
+      for (const field of fieldsOf(name)) {
         used.add(field);
-        if (name.startsWith('req:')) required.add(field);
+        if (reference.required) required.add(field);
+        if (reference.any) any.add(field);
       }
     };
     for (const source of sources) {
@@ -125,11 +184,36 @@
           add(node.path.original);
           if (node.params.length) defaults[baseVariable(node.path.original)] = node.params[0].value;
         }
-        if (node.type === 'BlockStatement') for (const param of node.params) add(param.original);
+        if (node.type === 'BlockStatement') {
+          const [{original: name}] = node.params;
+          add(name);
+          if (isCheckbox(name)) checkboxes[baseVariable(name)] ||= labelOf(node);
+        }
       }
     }
     const keys = [...variables.filter(key => !Object.hasOwn(derived, key)), ...[...used].filter(key => !variables.includes(key))];
-    return {visible: keys.filter(key => used.has(key)), required: keys.filter(key => required.has(key)), defaults};
+    return {visible: keys.filter(key => used.has(key)), required: keys.filter(key => required.has(key)), defaults, checkboxes, any: [...any]};
+  }
+
+  // The field rules of a template (see fields) for raw field values by key: a field used only in branches that conditions
+  // on checkboxes do not show is hidden, so it is not visible, not required and not in the any: group.
+  function shownFields({subject, body}, values) {
+    const rules = fields(subject, body), shown = new Set();
+    for (const source of [subject, body]) {
+      for (const {node} of statements(root.Handlebars.parse(source), values)) {
+        const name = node.type === 'MustacheStatement' ? node.path.original : node.type === 'BlockStatement' ? node.params[0].original : null;
+        if (name) for (const field of fieldsOf(name)) shown.add(field);
+      }
+    }
+    // The keys of one list of field rules that the template shows with these values, in the list's order.
+    const keep = keys => keys.filter(key => shown.has(key));
+    return {...rules, visible: keep(rules.visible), required: keep(rules.required), any: keep(rules.any)};
+  }
+
+  // Whether the any: group of field rules (see fields and shownFields) has fields but none of them is filled in: a
+  // checkbox by ticking it, any other field by a raw value that is not only whitespace.
+  function unfilledGroup({any, checkboxes}, values) {
+    return any.length > 0 && !any.some(key => key in checkboxes ? values[key] === ticked : (values[key] ?? '').trim());
   }
 
   // A date input value (YYYY-MM-DD) in US English, e.g. "October 1, 2026"; '' stays ''.
@@ -148,8 +232,9 @@
 
   // The values a template's variables take, by variable name, from raw field values by key (as the inputs hold them:
   // date YYYY-MM-DD, times HH:mm): only the fields in `used` (the keys the template uses) count, text fields are
-  // trimmed, date and times are written in US English and joined into block and blockStart.
-  function emailData(used, values, emailText) {
+  // trimmed, the fields in `checkboxes` (a set of keys) keep their raw value, as only exactly `ticked` ticks one, date
+  // and times are written in US English and joined into block and blockStart.
+  function emailData(used, values, emailText, checkboxes) {
     const value = key => used.has(key) ? values[key] ?? '' : '';
     const startValue = value('start'), endValue = value('end');
     const date = formatDate(value('date')), start = formatTime(startValue), end = formatTime(endValue);
@@ -158,7 +243,7 @@
     const block = [date, time].filter(Boolean).join(start ? ', ' : ' ');
     const blockStart = [date, start && `${emailText.startingAt} ${start}`].filter(Boolean).join(', ');
     const data = {date, start, end, block, blockStart, station: value('station').trim(), name: value('name').trim(), details: value('details').trim()};
-    for (const key of used) if (!variables.includes(key)) data[key] = value(key).trim();
+    for (const key of used) if (!variables.includes(key)) data[key] = checkboxes.has(key) ? value(key) : value(key).trim();
     return data;
   }
 
@@ -189,9 +274,10 @@
 
   // The email a template generates from raw field values by key (see emailData), as the form shows it: the body is
   // trimmed and gets the station, the details and the sign-off from emailText when the template uses those values but
-  // its body does not place them (see addedText).
+  // its body does not place them (see addedText). A field that an unticked checkbox hides adds nothing (see shownFields).
   function email(template, values, emailText) {
-    const data = emailData(new Set(fields(template.subject, template.body).visible), values, emailText);
+    const {visible, checkboxes} = shownFields(template, values);
+    const data = emailData(new Set(visible), values, emailText, new Set(Object.keys(checkboxes)));
     const subject = render(template.subject, subjectData(data), {omitEmptyStartComma: true});
     let body = render(template.body, data, {omitEmptyStartComma: true}).trim();
     for (const kind of addedLines(template.body)) body += addedText(kind, data, emailText);
@@ -204,7 +290,8 @@
     return [...new Set(text.match(/\{\{[^{}]+\}\}/g))];
   }
 
-  // variables, check, render, fields, interpolates, validDefault, email and leftVariables are the public API. forModel holds
-  // helpers used only by email-model.js (FlexEmailModel) and email-model-format.js (FlexEmailModelFormat); it is not public API.
-  root.FlexTemplating = {variables, check, render, fields, interpolates, validDefault, email, leftVariables, forModel: {derived, blockHelpers, baseVariable, validVariable, emailData, subjectData, addedLineKinds, addedLines, addedText, splitStartComma}};
+  // variables, ticked (the raw value of a ticked checkbox; an unticked one holds ''), check, render, fields, shownFields,
+  // unfilledGroup, interpolates, validDefault, email and leftVariables are the public API. forModel holds helpers
+  // used only by email-model.js (FlexEmailModel) and email-model-format.js (FlexEmailModelFormat); it is not public API.
+  root.FlexTemplating = {variables, ticked, check, render, fields, shownFields, unfilledGroup, interpolates, validDefault, email, leftVariables, forModel: {derived, blockHelpers, baseVariable, validVariable, isCheckbox, showsBody, letThrough, fieldsOf, emailData, subjectData, addedLineKinds, addedLines, addedText, splitStartComma}};
 })(window);

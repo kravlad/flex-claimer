@@ -78,7 +78,7 @@ class OptionalFieldsTests(BrowserTestCase):
                 visible = ['name'] if key == 'accountPause' else ['date', 'start']
                 if key == 'overtime':
                     visible.append('end')
-                if key in ['forgotCompletion', 'customerNotReceived']:
+                if key in ['forgotCompletion', 'customerNotReceived', 'lateReasons']:
                     visible.append('details')
                 self.fields_are(visible, [] if key == 'accountPause' else ['date'])
 

@@ -26,7 +26,7 @@
   // The text of each element set by setUiText or setUiTextBy: a function that makes it in the current language,
   // called again on a language switch.
   const dynamicText = new Map();
-  const t = text => language === 'ru' ? (russian[text] ?? text) : text;
+  const t = text => language === 'ru' && Object.hasOwn(russian,text) ? russian[text] : text;
   // Fills the {key} placeholders of a translated text from values; a function replacer keeps "$" in a value literal.
   function format(text,values){return text.replace(/\{(\w+)\}/g,(match,key)=>Object.hasOwn(values,key)?values[key]:match);}
   function setUiText(id,source,suffix='') {
@@ -61,7 +61,7 @@
   // ?view=json or ?view=text shows the machine view of an agent link instead of the form; the form is not wired then.
   const machineFormat=FlexMachineView.format(location.search);
   if(machineFormat){FlexMachineView.show(machineFormat,{fragment:location.hash.slice(1),name:savedName(),builtins:defaults,emailText});return;}
-  const blockFields=FlexBlockFields.create({savedName,onEdit:fieldsChanged,t,setUiText}); // The fields of the form (see block-fields.js).
+  const blockFields=FlexBlockFields.create({savedName,onEdit:fieldsChanged,t,setUiText,setPlainText}); // The fields of the form (see block-fields.js).
   // The "To" rows of the form (see recipients.js), wired only here, past the machine view.
   const recipientGroup=FlexRecipients.create({config:config.recipients,savedAddress:()=>preferences.addresses?.custom??'',savePreferences,setUiText});
   recipientGroup.reset();
@@ -243,9 +243,9 @@
   for(const id of ['regenerate','resetEdits'])$(id).addEventListener('click',render);
   function validate(){
     setUiText('error','');
-    blockFields.checkRequired();
+    const groupError=blockFields.checkRequired();
     if(!$('blockForm').reportValidity()){
-      setUiText('error','Check the highlighted fields, then select “Create email”.');
+      setUiText('error',groupError?groupError:'Check the highlighted fields, then select “Create email”.');
       $('error').scrollIntoView({block:'center'});
       return false;
     }
@@ -270,7 +270,7 @@
   // fingerprint while it equals the built-in text and as its text otherwise; with an own template (stored, or opened from
   // a share link) selected it travels as its name, id (the stored template's, or the one the opened link carried, if any)
   // and text under FlexShareLink.ownTemplateKey, without its base; with no template chosen the state has no template
-  // part. Only touched fields travel, and the sender's name is replaced with {{name}} in field values, edits and the
+  // part. Only touched fields travel, and the sender's name is replaced with {{name}} in text field values, edits and the
   // email; the name and language never travel.
   function shareState(){
     const key=$('type').value,active=workingTemplate,choice=templateChoice(),{builtin}=choice;
@@ -278,7 +278,7 @@
     const template=!active?undefined:choice.name!==undefined?{key:FlexShareLink.ownTemplateKey,name:choice.name,...id&&{id},subject:active.subject,body:active.body}:
       FlexTemplateChoice.same(active,builtin)?{key,builtin:FlexShareLink.fingerprint(builtin.subject,builtin.body)}:{key,subject:active.subject,body:active.body};
     const withoutName=text=>FlexShareLink.replaceName(text,$('name').value);
-    const fields=Object.fromEntries(Object.entries(blockFields.edited()).map(([key,value])=>[key,withoutName(value)]));
+    const fields=blockFields.edited(withoutName);
     const subject=withoutName($('subject').value),body=withoutName($('body').value);
     const state={...template&&{template},fields};
     if(email.edited){

@@ -4,10 +4,12 @@
 // build; it does not depend on email-model.js, which loads after it.
 (root => {
   'use strict';
-  const {derived, blockHelpers, baseVariable, validVariable, addedLineKinds} = root.FlexTemplating.forModel;
+  const {derived, blockHelpers, baseVariable, validVariable, isCheckbox, letThrough, fieldsOf, addedLineKinds} = root.FlexTemplating.forModel;
 
   const isString = value => typeof value === 'string';
   const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value);
+  // Whether a serialized value may name its variable so: a checkbox is only for conditions, its value is never text.
+  const isValueName = name => isString(name) && validVariable(name) && !isCheckbox(name);
 
   // The kind of serialized manual text that hides the whitespace next to it: {m: text, <key>: true}, for a part of
   // manual text with `hides` (hidesBefore or hidesAfter) set.
@@ -40,9 +42,9 @@
   // valid). `inParts` / `inTail` tell where the kind may be read: in the lists of the subject, the body and the
   // branches of conditions, or in the tail, which holds only manual text without hidesBefore or hidesAfter and added
   // lines. The kinds are {t: text} for the template's text, {m: text} for manual text ({m: text, h: true} with
-  // hidesBefore, {m: text, a: true} with hidesAfter), {v: name} or {v: name, p: prefix} for a value (a prefix only
-  // for a start variable, a comma and whitespace), {if: param, then: parts, else: parts} or {unless: …} for a condition
-  // and {add: kind} for an added line.
+  // hidesBefore, {m: text, a: true} with hidesAfter), {v: name} or {v: name, p: prefix} for a value (never a checkbox,
+  // a prefix only for a start variable, a comma and whitespace), {if: param, then: parts, else: parts} or {unless: …}
+  // for a condition and {add: kind} for an added line.
   const partKinds = [
     hidingTextKind('h', 'hidesBefore'),
     hidingTextKind('a', 'hidesAfter'),
@@ -68,7 +70,7 @@
       inTail: false,
       matches: part => part.type === 'value' && part.prefix === undefined,
       write: part => ({v: part.name}),
-      read: item => isString(item.v) && validVariable(item.v) ? {type: 'value', name: item.v} : null,
+      read: item => isValueName(item.v) ? {type: 'value', name: item.v} : null,
     },
     {
       keys: 'p,v',
@@ -76,7 +78,7 @@
       inTail: false,
       matches: part => part.type === 'value' && part.prefix !== undefined,
       write: part => ({v: part.name, p: part.prefix}),
-      read: item => isString(item.v) && validVariable(item.v) && baseVariable(item.v) === 'start' && isString(item.p) && /^,\s*$/.test(item.p) ? {type: 'value', name: item.v, prefix: item.p} : null,
+      read: item => isValueName(item.v) && baseVariable(item.v) === 'start' && isString(item.p) && /^,\s*$/.test(item.p) ? {type: 'value', name: item.v, prefix: item.p} : null,
     },
     ...blockHelpers.map(blockKind),
     {
@@ -162,8 +164,46 @@
     return {fields: [...json.fields], subject: mapParts(json.subject), body: mapParts(json.body), tail: mapParts(json.tail)};
   }
 
-  // serialize and readModel are what the email model needs: serialize writes the parts of a list (see partKinds) and
-  // readModel reads a serialized model back as a state {used, subject, main, tail, edited}, or returns null when it
-  // fails the check. checkModel and mapModelText are for the share link.
-  root.FlexEmailModelFormat = {serialize, readModel, checkModel, mapModelText};
+  // The keys of the checkboxes that the conditions of a state (see readModel) reference, those in branches that are
+  // not shown too.
+  function checkboxKeys(state) {
+    const keys = new Set();
+    const visit = list => {
+      for (const part of list) {
+        if (part.type !== 'block') continue;
+        if (isCheckbox(part.param)) keys.add(baseVariable(part.param));
+        visit(part.program);
+        visit(part.inverse);
+      }
+    };
+    visit(state.subject);
+    visit(state.main);
+    return keys;
+  }
+
+  // The given variable values with an empty one for each hidden field, for the lines the app adds: a field that a state
+  // (see readModel) references only in branches that conditions on checkboxes do not show for these values, as
+  // FlexTemplating.shownFields() hides it. A field without any reference left (the driver deleted it, say) is not hidden.
+  function withoutHidden(state, data) {
+    const shown = new Set(), hidden = new Set();
+    // Adds the fields the parts of a list reference to a set, those in the branches not shown to hidden.
+    const visit = (list, into) => {
+      for (const part of list) {
+        const name = part.type === 'value' ? part.name : part.param;
+        if (name) for (const field of fieldsOf(name)) into.add(field);
+        if (part.type !== 'block') continue;
+        const through = letThrough(part.helper, name, data[baseVariable(name)]);
+        visit(part.program, through.program ? into : hidden);
+        visit(part.inverse, through.inverse ? into : hidden);
+      }
+    };
+    visit(state.subject, shown);
+    visit(state.main, shown);
+    return {...data, ...Object.fromEntries([...hidden].filter(field => !shown.has(field)).map(field => [field, '']))};
+  }
+
+  // serialize, readModel, checkboxKeys and withoutHidden are what the email model needs: serialize writes the parts
+  // of a list (see partKinds) and readModel reads a serialized model back as a state {used, subject, main, tail,
+  // edited}, or returns null when it fails the check. checkModel and mapModelText are for the share link.
+  root.FlexEmailModelFormat = {serialize, readModel, checkboxKeys, withoutHidden, checkModel, mapModelText};
 })(window);

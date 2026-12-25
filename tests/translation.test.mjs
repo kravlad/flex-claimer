@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import {loadScripts} from './helpers/load-scripts.mjs';
+import {plain} from './helpers/values.mjs';
 
 // Loads the module (after share-link.js, which it uses) into its own realm with only the given web APIs.
 function load(apis = {}) {
@@ -63,8 +64,6 @@ test('the text of an email is its subject, an empty line and its body', () => {
   assert.equal(load().emailText('Block cancelled', 'Hello,\nBye'), 'Block cancelled\n\nHello,\nBye');
 });
 
-// Values from the module's realm are compared as plain JSON data.
-const plain = value => JSON.parse(JSON.stringify(value));
 // The errors the build reports for a translation config section.
 const configErrors = section => plain(load().checkConfig(section));
 const emptyList = 'config.json: translation.languages must be a non-empty array';

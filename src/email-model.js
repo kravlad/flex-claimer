@@ -4,15 +4,15 @@
 (root => {
   'use strict';
   const {fields} = root.FlexTemplating;
-  const {serialize, readModel} = root.FlexEmailModelFormat;
-  const {baseVariable, emailData, subjectData, addedLines, addedText, splitStartComma} = root.FlexTemplating.forModel;
+  const {serialize, readModel, checkboxKeys, withoutHidden} = root.FlexEmailModelFormat;
+  const {baseVariable, showsBody, emailData, subjectData, addedLines, addedText, splitStartComma} = root.FlexTemplating.forModel;
 
   // An email model: an email that remembers its bound values, so that they follow their fields after manual edits.
   // Its subject and email body are lists of parts that mirror the template's structure:
   //   {type: 'text', text, manual, hidesBefore, hidesAfter}  literal text: the template's (manual false) or the
   //                                 driver's (manual true); the driver's text with hidesBefore (hidesAfter) true hides
   //                                 the template whitespace right before (after) it (see below);
-  //   {type: 'value', name, prefix} one variable reference (name as written, req: included); its text is the
+  //   {type: 'value', name, prefix} one variable reference (name as written, with its prefix); its text is the
   //                                 variable's value, after prefix (the comma that is dropped before an empty start);
   //   {type: 'block', helper, param, program, inverse}  an {{#if}} or {{#unless}} condition with both branches;
   //   {type: 'added', kind}         a line the app adds (see addedText), in the body's tail only.
@@ -57,22 +57,21 @@
     return parts;
   }
 
-  // The value of a variable by its name as written (req: included), as Handlebars looks it up.
+  // The value of a variable by its name as written (with its prefix), as Handlebars looks it up.
   const valueOf = (data, name) => data[baseVariable(name)] ?? '';
 
-  // The text of a part that has no parts of its own. The text of a part depends on a context {data, emailText}: the
-  // variable values by name (see valueOf) and the email's wording (see addedText); the functions below take it as
-  // `context`.
+  // The text of a part that has no parts of its own, in a context {data, added, emailText} (`context` below too): the
+  // variable values by name (see valueOf), those for the added lines (see withoutHidden) and the email's wording.
   function partText(part, context) {
     if (part.type === 'text') return part.text;
-    if (part.type === 'added') return addedText(part.kind, context.data, context.emailText);
+    if (part.type === 'added') return addedText(part.kind, context.added, context.emailText);
     const value = valueOf(context.data, part.name);
     return part.prefix && value ? part.prefix + value : value;
   }
 
   // The branch of a condition that shows for the given variable values, as Handlebars chooses it.
   function shownBranch(block, data) {
-    return Boolean(valueOf(data, block.param)) === (block.helper === 'if') ? block.program : block.inverse;
+    return showsBody(block.helper, block.param, valueOf(data, block.param)) ? block.program : block.inverse;
   }
 
   // Lays out the shown parts of a list from position `start`: leaves (parts without parts of their own) and blocks
@@ -272,11 +271,9 @@
 
   // The model of a state (see emailModel above) whose bound values take raw field values by key (see emailData).
   function modelOf(state, values, emailText) {
-    const used = new Set(state.used);
-    let data = emailData(used, values, emailText);
-    // The context of a part: the subject's variable values are one line, as FlexTemplating.email() writes them (see
-    // subjectData).
-    const contextOf = part => ({data: part === 'subject' ? subjectData(data) : data, emailText});
+    let data = emailData(new Set(state.used), values, emailText, checkboxKeys(state));
+    // The context of a part: the subject's variable values are one line, as FlexTemplating.email() writes them.
+    const contextOf = part => ({data: part === 'subject' ? subjectData(data) : data, added: withoutHidden(state, data), emailText});
     return {
       // The subject and the email body as the email shows them.
       text() {
@@ -284,14 +281,17 @@
       },
       // Makes every bound value follow new raw field values; manual text stays.
       follow(newValues) {
-        data = emailData(used, newValues, emailText);
+        data = emailData(new Set(state.used), newValues, emailText, checkboxKeys(state));
       },
       // Applies a manual edit: the shown text of part ('subject' or 'body') from range.start to range.end becomes
       // range.text (range: {start, end, text}, as FlexEditRange.editRange returns it). An edit that changes nothing
-      // (an empty range with nothing inserted) is no manual edit and leaves the model as is.
+      // (an empty range with nothing inserted) is no manual edit and leaves the model as is. An added line whose field
+      // the edit hides or shows, as it unbinds a condition on it, is unbound: it keeps the text it had.
       edit(part, range) {
         if (range.start === range.end && range.text === '') return;
-        applyEdit(state, part, range, contextOf(part));
+        const context = contextOf(part);
+        applyEdit(state, part, range, context);
+        state.tail = unbind(state.tail, new Set(state.tail.filter(line => partText(line, contextOf(part)) !== partText(line, context))), context);
         state.edited = true;
       },
       // Whether the email has manual edits.

@@ -39,8 +39,9 @@
 //   subject: Email subject template
 //   ---
 //   Email body template…
-// Front matter values are taken as is (no YAML quoting). label, group and hint are UI text: add their
-// translations to translations/ru.json. Template syntax is described in src/templating.js.
+// Front matter values are taken as is (no YAML quoting). label, group, hint and the labels of checkboxes in the
+// subject and body are UI text: add their translations to translations/ru.json. Template syntax is described in
+// src/templating.js.
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -55,14 +56,14 @@ const fields = ['label', 'hint', 'subject'];
 const optionalFields = ['group'];
 const emailTextKeys = ['overnight', 'endingAt', 'startingAt', 'stationLabel', 'detailsLabel', 'signoff'];
 
-// Load the same scripts the page uses, so templates are checked by the page's own rules and the share link
-// and short link texts can be checked for translations.
+// Load the same scripts the page uses, so templates are checked by the page's own rules and the share link,
+// short link and field texts can be checked for translations.
 const context = vm.createContext({URL});
 context.window = context;
-for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/email-model-format.js', 'src/email-model.js', 'src/own-templates.js', 'src/share-link.js', 'src/short-link.js', 'src/translation.js']) {
+for (const file of ['vendor/handlebars.min.js', 'src/templating.js', 'src/email-model-format.js', 'src/email-model.js', 'src/own-templates.js', 'src/share-link.js', 'src/short-link.js', 'src/translation.js', 'src/block-fields.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, {filename: file});
 }
-const {check} = context.FlexTemplating;
+const {check, fields: templateFields} = context.FlexTemplating;
 
 const errors = [];
 const warnings = [];
@@ -119,7 +120,13 @@ function parseTemplate(file, ru) {
   const problem = check(template.subject || '', template.body);
   if (problem) errors.push(`${file}: template: ${problem.message}${problem.detail}`);
   for (const key of ['label', 'hint']) {
-    if (template[key] && ru && !(template[key] in ru)) warnings.push(`${file}: ${key} has no Russian translation in translations/ru.json`);
+    if (template[key] && ru && !Object.hasOwn(ru, template[key])) warnings.push(`${file}: ${key} has no Russian translation in translations/ru.json`);
+  }
+  // Checkbox labels are read only from a template that passed the check; a checkbox without a label shows its name.
+  if (!problem && ru) {
+    for (const label of Object.values(templateFields(template.subject || '', template.body).checkboxes)) {
+      if (label && !Object.hasOwn(ru, label)) warnings.push(`${file}: checkbox label "${label}" has no Russian translation in translations/ru.json`);
+    }
   }
   return template;
 }
@@ -149,15 +156,15 @@ for (const file of templateFiles) {
   keyFiles[key] = file;
   templates[key] = parseTemplate(file, ru);
 }
-const untranslatedGroups = new Set(Object.values(templates).map(template => template?.group).filter(group => group && ru && !(group in ru)));
+const untranslatedGroups = new Set(Object.values(templates).map(template => template?.group).filter(group => group && ru && !Object.hasOwn(ru, group)));
 for (const group of untranslatedGroups) warnings.push(`group "${group}" has no Russian translation in translations/ru.json`);
 
 // The page's UI texts (see scripts/ui-strings.mjs): the markup of src/index.html, the literals the page scripts
-// translate, the share link texts and the short link texts.
+// translate, the share link texts, the short link texts and the field texts.
 if (ru) {
   const scripts = fs.readdirSync(path.join(root, 'src')).filter(file => file.endsWith('.js'))
     .map(file => fs.readFileSync(path.join(root, 'src', file), 'utf8'));
-  const uiStrings = [...htmlStrings(fs.readFileSync(sourceFile, 'utf8')), ...scripts.flatMap(callStrings), ...tableStrings(context.FlexShareLink.texts), ...tableStrings(context.FlexShortLink.texts)];
+  const uiStrings = [...htmlStrings(fs.readFileSync(sourceFile, 'utf8')), ...scripts.flatMap(callStrings), ...tableStrings(context.FlexShareLink.texts), ...tableStrings(context.FlexShortLink.texts), ...tableStrings(context.FlexBlockFields.texts)];
   for (const text of missingTranslations(uiStrings, ru)) warnings.push(`UI text "${text}" has no Russian translation in translations/ru.json`);
 }
 

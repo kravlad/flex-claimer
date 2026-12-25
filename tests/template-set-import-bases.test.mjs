@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {loadScripts} from './helpers/load-scripts.mjs';
+import {plain} from './helpers/values.mjs';
 
 // The bases of the own templates an import of a template set stores (FlexTemplateSetImport.apply).
 const {FlexTemplateSetImport: setImport, FlexOwnTemplates: ownTemplates} = loadScripts(
   ['vendor/handlebars.min.js', 'src/templating.js', 'src/own-templates.js', 'src/share-link.js', 'src/template-choice.js',
     'src/template-set-import.js']);
-// The module's values come from another realm; a JSON round trip makes them comparable with deepEqual.
-const plain = value => JSON.parse(JSON.stringify(value));
 
 const builtins = {late: {subject: 'Late', body: 'I was late.'}};
 // An id of 16 hex chars that ends in the given number, and a template (own template or set entry) with that id.

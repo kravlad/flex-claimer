@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
 import test from 'node:test';
 import {loadScripts} from './helpers/load-scripts.mjs';
+import {emailText, plain} from './helpers/values.mjs';
 
 // Loads the module into its own realm with only the given web APIs, after the scripts the page loads
 // before it (the field formats come from templating.js, the model checks from email-model-format.js).
@@ -71,9 +72,6 @@ test('fillName keeps the name placeholder when the name is empty or only whitesp
   assert.equal(shareLink.fillName('Thanks, {{name}}', ''), 'Thanks, {{name}}');
   assert.equal(shareLink.fillName('Thanks, {{name}}', '  '), 'Thanks, {{name}}');
 });
-
-// Values from the module's realm are compared as plain JSON data.
-const plain = value => JSON.parse(JSON.stringify(value));
 
 test('a built-in template reference survives a compressed share link', async () => {
   const state = {template: {key: 'late', builtin: '0f0c6cdd'}};
@@ -576,7 +574,6 @@ test('wholeLinkProblem returns the first problem that kept the whole link from o
   assert.equal(shareLink.wholeLinkProblem([]), undefined);
 });
 
-const emailText = {overnight: 'overnight', endingAt: 'ending at', stationLabel: 'Station:', detailsLabel: 'Details:', signoff: 'Thanks,'};
 const inputBuiltins = {
   late: {subject: 'Late {{date}}', body: 'Hi', label: 'Late'},
   signed: {subject: 'Hello', body: 'Hi {{name}}', label: 'Signed'},
