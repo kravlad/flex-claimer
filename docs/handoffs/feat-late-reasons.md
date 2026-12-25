@@ -80,3 +80,40 @@
 `code-review`, `review-feedback`, `code-quality`, `investigation`; for fixes `dev-workflow`,
 `git-workflow`, `tdd`, `debugging`.
 
+
+## Review
+
+- Branch: `feat/late-reasons`
+- Fixed point: `3c4613f`
+- Reviewed commit: `448df40`
+- Fix decision: fix all confirmed findings (Standards 1–6, Spec 7–10, risks of this handoff 11–15); three rejected
+  as erroneous
+- Fix commits: `9891f45`
+
+Findings and outcome:
+
+- 1, 4: the branches a checkbox lets through (`letThrough`) and the prefixes of a reference (`parseReference`) each
+  have one place, in `src/templating.js`.
+- 2, 3: the Node tests share `plain` and `emailText` in `tests/helpers/values.mjs`; the functions of the new tests
+  are documented.
+- 5: the two kinds of field are one table in `src/block-fields.js`.
+- 6: the group of the machine view is called `anyGroup`, as `group` is the menu group of a template.
+- 7: the machine view reports an unfilled group with the name in it when a stored, unedited email lacks a name that
+  the template would show. A link that cannot tell the name stays silent.
+- 8, 9: ADR 0003 says when a manual edit unbinds an added line, ADR 0006 which branches hide a field. The behavior
+  did not change.
+- 10: the text `true` no longer ticks a checkbox when a template changes the kind of a field; only a tick of a share
+  link that no template has shown yet does.
+- 11: the value of a checkbox is no text, so a sender named `true` keeps the ticks in a share link.
+- 12: only exactly `true` is a tick, in the generated email and in the email model.
+- 13: `checkModel` rejects a bound value that names a checkbox.
+- 14: the build looks up own translations only. The build has no tests; the warning was seen on a copy.
+- 15: `tests/optional-fields.browser.py` (3270 lines) and `tests/share-link.test.mjs` are far above the limits;
+  splitting them is #31.
+- Rejected: `req:` in a hidden branch applies when the field is also used elsewhere (the guide says so since before
+  this work); the change of the translation function (the spec asks for labels as written); the handoff file in the
+  commit (the workflow asks for it).
+
+This removes the first four risks named above.
+
+Checks after the fixes: the build passed without warnings; `node --test` 669/669; `tests/*.browser.py` 404/404.
